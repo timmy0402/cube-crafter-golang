@@ -1,3 +1,3 @@
 package discord
 
-const url = "https://discord.com/api/v10"
+const apiURL = "https://discord.com/api/v10"
