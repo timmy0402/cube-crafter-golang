@@ -1,8 +1,10 @@
 package main
 
 import (
-	platformconfig "cubecrafter/internal/platform/config"
-	"fmt"
+	"cubecrafter/app/endpoints"
+	platformconfig "cubecrafter/app/platform/config"
+	"log"
+	"net/http"
 )
 
 func main() {
@@ -11,5 +13,10 @@ func main() {
 		panic(err)
 	}
 
-	fmt.Println(config.Discord)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /", endpoints.PostAcknowledgement(config.Discord.PublicKey))
+
+	port := config.Port
+
+	log.Fatal(http.ListenAndServe(":"+port, mux))
 }

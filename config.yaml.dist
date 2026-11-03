@@ -1,6 +1,8 @@
 discord:
+  public_key: ""
   token: ""
-  appID: ""
+  application_id: ""
+  public_key: ""
 topgg:
   token: ""
 botlist:
