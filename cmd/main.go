@@ -1,10 +1,8 @@
 package main
 
 import (
-	"cubecrafter/app/endpoints"
 	platformconfig "cubecrafter/app/platform/config"
 	"log"
-	"net/http"
 )
 
 func main() {
@@ -12,11 +10,8 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
+	_ = config
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /", endpoints.PostAcknowledgement(config.Discord.PublicKey))
-
-	port := config.Port
-
-	log.Fatal(http.ListenAndServe(":"+port, mux))
+	// TODO: connect to the Discord gateway (app/adapter/discord/gateway).
+	log.Println("config loaded; gateway client not implemented yet")
 }

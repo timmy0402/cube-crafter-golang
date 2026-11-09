@@ -8,7 +8,6 @@ import (
 )
 
 type Config struct {
-	Port     string         `yaml:"port"`
 	Discord  DiscordConfig  `yaml:"discord"`
 	Postgres PostgresConfig `yaml:"postgres"`
 	Topgg    TopggConfig    `yaml:"topgg"`
@@ -18,7 +17,6 @@ type Config struct {
 type DiscordConfig struct {
 	Token         string `yaml:"token"`
 	ApplicationID string `yaml:"application_id"`
-	PublicKey     string `yaml:"public_key"`
 }
 
 type PostgresConfig struct {
