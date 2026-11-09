@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(**/config.yaml)",
+      "Bash(*config.yaml*)"
+    ]
+  }
+}
