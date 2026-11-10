@@ -4,5 +4,31 @@
       "Read(**/config.yaml)",
       "Bash(*config.yaml*)"
     ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Edit(**/*.go)",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && gofmt -w . && go vet ./...",
+            "statusMessage": "gofmt + go vet"
+          }
+        ]
+      },
+      {
+        "matcher": "Write",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Write(**/*.go)",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && gofmt -w . && go vet ./...",
+            "statusMessage": "gofmt + go vet"
+          }
+        ]
+      }
+    ]
   }
 }
