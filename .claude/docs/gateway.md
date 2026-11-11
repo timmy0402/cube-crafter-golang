@@ -13,9 +13,9 @@ Reference: <https://docs.discord.com/developers/events/gateway>
 | `opcodes.go` | Opcode constants, `Intents`, `IntentGuilds`, and `APIVersion`, the single source of the API version (the REST client's base URL uses it too). Package doc. |
 | `payload.go` | Wire types (`payload`, `outbound`, hello, ready, identify, resume) and the public `Presence`, `Activity`, `Status`, `ActivityType` and `Event`. |
 | `close.go` | Discord close codes, `classifyClose` / `classify` (what to do after a disconnect), and the exported `*CloseError`. |
-| `limiter.go` | `sendLimiter` (120 sends per 60 s per connection), `identifyLimiter` (one Identify per 5 s per rate-limit key), and `sleep`. |
+| `limiter.go` | `sendLimiter` (120 sends per 60 s per connection), `identifyLimiter` (one Identify per 5 s per rate-limit key), `identifyBudget` (the daily Identify count), and `sleep`. Each type locks itself. |
 | `shard.go` | One shard: the reconnect loop, plus `connection` (Hello, heartbeat, Identify/Resume, read loop, sending). |
-| `manager.go` | Public entry point: `Manager`, `Options`, `BotInfo`, `Handler`, startup in batches, shutdown, presence, guild count, and the daily Identify budget. |
+| `manager.go` | Public entry point: `Manager`, `Options`, `BotInfo`, `Handler`, startup in batches, shutdown, presence, guild count, and the wait for the daily Identify budget. |
 
 REST support is in the parent package `app/adapter/discord`:
 
@@ -93,6 +93,7 @@ resume: dial {resume_gateway_url}?v=10&encoding=json, send op 6 Resume {token, s
 
 - **Retry delays.** Retries back off from 1 s to 60 s with a random factor. The delay resets once a connection reaches READY or RESUMED.
 - **How the client disconnects.** For every reason except shutdown, it drops the TCP connection without sending a close frame (`CloseNow`). Discord keeps the session alive for a few minutes after that, so it can be resumed.
+- **Who owns the session.** The shard's run goroutine is also its read loop, so `shard.session` (session ID and resume URL) is read and written by that goroutine only and has no lock. Each connection is handed a copy to resume with. `shard.mu` guards only `conn` and `guilds`, which `UpdatePresence` and `GuildCount` read from other goroutines.
 - **Dial failures.** After 3 dials in a row fail, a resume falls back to a fresh Identify. On the Identify path, the gateway URL is fetched again from `/gateway/bot`.
 
 ## Limits
@@ -102,14 +103,14 @@ resume: dial {resume_gateway_url}?v=10&encoding=json, send op 6 Resume {token, s
 | 4096 bytes per sent payload | `send` rejects anything larger with `ErrPayloadTooLarge` before writing. Discord would close with 4002. |
 | 120 sends per 60 s per connection | `sendLimiter` keeps the last 5 slots for heartbeats. |
 | `max_concurrency` Identifies per 5 s | `identifyLimiter` keys each shard by `shard_id % max_concurrency`. The wait happens after Hello, right before Identify is sent. The handshake runs beside the read loop, so heartbeat ACKs and op 1 requests are handled during the wait. At startup, shards start in groups of `max_concurrency`, in ID order. The next group starts once every shard in the current one has sent Identify. |
-| 1000 Identifies per day | `session_start_limit.remaining` is counted down locally. Before dialing to identify, `Manager.waitIdentifyBudget` waits until one is left. At zero it waits for the reset (at least 30 s), then fetches the limit again, with no connection open. `Manager.takeIdentify` spends one right before Identify is sent, so a connection that fails before identifying spends nothing. Hitting Discord's real limit gets the bot token reset, so waiting is the only safe option. Resumes don't count. |
+| 1000 Identifies per day | `session_start_limit.remaining` is counted down locally. Before dialing to identify, `Manager.waitIdentifyBudget` waits until one is left. At zero it waits for the reset (at least 30 s), then fetches the limit again, with no connection open. `identifyBudget.take` spends one right before Identify is sent, so a connection that fails before identifying spends nothing. Hitting Discord's real limit gets the bot token reset, so waiting is the only safe option. Resumes don't count. |
 | Size of a received message | `SetReadLimit(32 MiB)`. coder/websocket's 32 KiB default is too small for READY or a large GUILD_CREATE. |
 
 ## Shutdown
 
 When `Run`'s ctx is cancelled (SIGINT/SIGTERM in `cmd/main.go`):
 
-1. New events are dropped (`draining`).
+1. New events are dropped: `handlerGroup` is closed, and it refuses to start a handler from then on. Closing and starting share one lock, so no handler can slip in after the wait in step 2 has begun.
 2. Running handlers get up to `ShutdownGrace` (default 10 s) to finish. Connections stay up and keep heartbeating meanwhile.
 3. Every connection closes with **1000**. This ends the session, so the bot goes offline right away instead of after a timeout.
 4. `Run` returns once every shard has stopped. If Discord closed a shard for good (4004, 4010–4014) at any point during shutdown, `Run` returns that `*CloseError` instead of `nil`.
@@ -141,7 +142,7 @@ go test -race ./app/adapter/discord/...   # -race on Windows needs cgo + gcc (ms
 | File | Covers |
 |---|---|
 | `close_test.go` | Close-code and error classification, `CloseError` |
-| `limiter_test.go` | Send window with reserved heartbeat slots, Identify spacing per key, `sleep` |
+| `limiter_test.go` | Send window with reserved heartbeat slots, Identify spacing per key, spending the daily Identify budget, `sleep` |
 | `shard_test.go` | Identify, dispatch and heartbeat; null heartbeat; op 1, and op 1 restarting the interval; op 7; missed ACK; op 9; fatal and retryable close codes; heartbeats read during the Identify wait; Identify budget awaited before dialing; payload size; `connectURL` |
 | `manager_test.go` | Shutdown order (handlers finish, then 1000), fatal close during shutdown, guild count (including through a re-identify), startup in groups with `Ready()`, `UpdatePresence`, Identify budget, required options |
 | `mock_test.go` | Shared helpers only, no tests |

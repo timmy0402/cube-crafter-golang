@@ -93,25 +93,57 @@ type Manager struct {
 	readyLeft atomic.Int64
 	identify  *identifyLimiter
 
-	urlMu sync.Mutex
-	url   string
+	url    atomic.Pointer[string] // cached gateway URL; never nil
+	budget identifyBudget         // daily Identify limit; locks itself
 
-	budgetMu sync.Mutex
-	budget   identifyBudget
-
-	mu         sync.Mutex
-	shards     []*shard
-	draining   bool
+	// Set by Run before any shard starts, then only read.
 	handlerCtx context.Context
-	handlers   sync.WaitGroup
+	handlers   handlerGroup // running Handler calls; locks itself
+
+	// Shared with callers of UpdatePresence and GuildCount.
+	mu     sync.Mutex
+	shards []*shard
 }
 
-// identifyBudget tracks the daily session start limit. Reaching it gets the
-// bot token reset, so the shards wait for the reset instead.
-type identifyBudget struct {
-	total     int
-	remaining int
-	resetAt   time.Time
+// handlerGroup tracks running handlers and can be closed. Starting a handler
+// and closing the group take the same lock, so once closeAndWait is waiting no
+// handler can be added behind its back.
+type handlerGroup struct {
+	mu     sync.Mutex
+	closed bool
+	wg     sync.WaitGroup
+}
+
+// run starts f on its own goroutine. It reports false, without starting f,
+// once the group is closed.
+func (g *handlerGroup) run(f func()) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return false
+	}
+	g.wg.Go(f)
+	return true
+}
+
+// closeAndWait closes the group, then waits up to grace for the running
+// handlers. It reports whether they all finished in time.
+func (g *handlerGroup) closeAndWait(grace time.Duration) bool {
+	g.mu.Lock()
+	g.closed = true
+	g.mu.Unlock() // not deferred: released before waiting, so run can return false meanwhile
+
+	done := make(chan struct{})
+	go func() {
+		g.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(grace):
+		return false
+	}
 }
 
 // NewManager returns a Manager. Call Run to connect.
@@ -125,6 +157,7 @@ func NewManager(o Options) *Manager {
 		t:     defaultTimings(),
 		ready: make(chan struct{}),
 	}
+	m.url.Store(new(""))
 	if o.Presence != nil {
 		m.presence.Store(o.Presence)
 	}
@@ -157,9 +190,7 @@ func (m *Manager) Run(ctx context.Context) error {
 		"recommended_shards", info.Shards)
 
 	m.setURL(info.URL)
-	m.budgetMu.Lock()
-	m.budget = newIdentifyBudget(limit)
-	m.budgetMu.Unlock()
+	m.budget.set(limit)
 
 	n := max(cmp.Or(m.opts.ShardCount, info.Shards), 1)
 	maxConcurrency := max(limit.MaxConcurrency, 1)
@@ -170,9 +201,9 @@ func (m *Manager) Run(ctx context.Context) error {
 		shards[i] = newShard(m, i, n)
 	}
 	m.readyLeft.Store(int64(n))
+	m.handlerCtx = context.WithoutCancel(ctx)
 	m.mu.Lock()
 	m.shards = shards
-	m.handlerCtx = context.WithoutCancel(ctx)
 	m.mu.Unlock()
 
 	// Shards outlive ctx: they stay connected while handlers drain.
@@ -228,18 +259,7 @@ func (m *Manager) start(ctx context.Context, shards []*shard, maxConcurrency int
 // drain stops event delivery and waits up to ShutdownGrace for running
 // handlers.
 func (m *Manager) drain() {
-	m.mu.Lock()
-	m.draining = true
-	m.mu.Unlock()
-
-	done := make(chan struct{})
-	go func() {
-		m.handlers.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(m.opts.ShutdownGrace):
+	if !m.handlers.closeAndWait(m.opts.ShutdownGrace) {
 		m.log.Warn("gateway: handlers still running after shutdown grace", "grace", m.opts.ShutdownGrace)
 	}
 }
@@ -251,14 +271,8 @@ func (m *Manager) deliver(ev Event) {
 	if h == nil {
 		return
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.draining {
-		m.log.Debug("gateway: dropping event during shutdown", "type", ev.Type)
-		return
-	}
 	ctx := m.handlerCtx
-	m.handlers.Go(func() {
+	started := m.handlers.run(func() {
 		defer func() {
 			if r := recover(); r != nil {
 				m.log.Error("gateway: handler panicked", "type", ev.Type, "panic", r, "stack", string(debug.Stack()))
@@ -266,6 +280,9 @@ func (m *Manager) deliver(ev Event) {
 		}()
 		h(ctx, ev)
 	})
+	if !started {
+		m.log.Debug("gateway: dropping event during shutdown", "type", ev.Type)
+	}
 }
 
 // UpdatePresence sends op 3 on every connected shard and keeps p for later
@@ -311,17 +328,9 @@ func (m *Manager) shardReady() {
 	}
 }
 
-func (m *Manager) gatewayURL() string {
-	m.urlMu.Lock()
-	defer m.urlMu.Unlock()
-	return m.url
-}
+func (m *Manager) gatewayURL() string { return *m.url.Load() }
 
-func (m *Manager) setURL(u string) {
-	m.urlMu.Lock()
-	defer m.urlMu.Unlock()
-	m.url = u
-}
+func (m *Manager) setURL(u string) { m.url.Store(&u) }
 
 // refreshURL fetches the gateway URL again after it stopped accepting
 // connections.
@@ -334,33 +343,17 @@ func (m *Manager) refreshURL(ctx context.Context) {
 	m.setURL(info.URL)
 }
 
-func newIdentifyBudget(l SessionStartLimit) identifyBudget {
-	return identifyBudget{total: l.Total, remaining: l.Remaining, resetAt: time.Now().Add(l.ResetAfter)}
-}
-
-// refill restores the full budget once the reset time has passed.
-func (b *identifyBudget) refill(now time.Time) {
-	if now.After(b.resetAt) && b.remaining < b.total {
-		b.remaining = b.total
-		b.resetAt = now.Add(24 * time.Hour)
-	}
-}
-
 // waitIdentifyBudget blocks until the daily session start limit has an
 // Identify left, without spending it. When none are left it waits for the
-// reset, then fetches the limit again. The lock is never held while waiting,
-// so other shards can still be stopped.
+// reset, then fetches the limit again.
 func (m *Manager) waitIdentifyBudget(ctx context.Context) error {
 	for {
-		m.budgetMu.Lock()
-		m.budget.refill(time.Now())
-		left := m.budget.remaining
-		wait := max(time.Until(m.budget.resetAt), m.t.budgetRetry)
-		m.budgetMu.Unlock()
+		left, untilReset := m.budget.left()
 		if left > 0 {
 			return nil
 		}
 
+		wait := max(untilReset, m.t.budgetRetry)
 		m.log.Warn("gateway: daily identify limit reached, waiting for the reset", "wait", wait)
 		if err := sleep(ctx, wait); err != nil {
 			return err
@@ -369,22 +362,6 @@ func (m *Manager) waitIdentifyBudget(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("gateway: refresh session start limit: %w", err)
 		}
-		m.budgetMu.Lock()
-		m.budget = newIdentifyBudget(info.SessionStartLimit)
-		m.budgetMu.Unlock()
+		m.budget.set(info.SessionStartLimit)
 	}
-}
-
-// takeIdentify spends one Identify from the daily session start limit,
-// reporting false when none is left. It is called right before sending, so a
-// connection that fails before identifying spends nothing.
-func (m *Manager) takeIdentify() bool {
-	m.budgetMu.Lock()
-	defer m.budgetMu.Unlock()
-	m.budget.refill(time.Now())
-	if m.budget.remaining <= 0 {
-		return false
-	}
-	m.budget.remaining--
-	return true
 }

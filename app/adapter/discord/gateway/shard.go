@@ -39,19 +39,37 @@ type dialError struct{ err error }
 func (e *dialError) Error() string { return "gateway: dial: " + e.err.Error() }
 func (e *dialError) Unwrap() error { return e.err }
 
+// session is what READY gives the shard to resume with. The zero value means
+// there is no session, so the shard identifies.
+type session struct {
+	id        string
+	resumeURL string
+}
+
+func (se session) resumable() bool { return se.id != "" && se.resumeURL != "" }
+
 // shard is one gateway session, kept across the connections it reconnects
 // through.
+//
+// Its run goroutine dials, reads and reconnects, so most of a shard's state
+// is touched by that goroutine alone. The fields are grouped by who else
+// reaches them.
 type shard struct {
 	id, count int
 	m         *Manager
 	log       *slog.Logger
-	seq       atomic.Int64 // last dispatch sequence number; 0 means none yet
 
-	mu        sync.Mutex
-	sessionID string
-	resumeURL string
-	conn      *connection // set after READY or RESUMED, nil otherwise
-	guilds    map[int64]struct{}
+	// Owned by the run goroutine, so not locked. A connection gets its own
+	// copy to resume with.
+	session session
+
+	// Shared with the connection's heartbeat and handshake goroutines.
+	seq atomic.Int64 // last dispatch sequence number; 0 means none yet
+
+	// Shared with callers of UpdatePresence and GuildCount.
+	mu     sync.Mutex
+	conn   *connection // set after READY or RESUMED, nil otherwise
+	guilds map[int64]struct{}
 
 	identified     chan struct{} // closed once the first Identify is sent
 	markIdentified func()
@@ -130,8 +148,13 @@ func (s *shard) run(ctx context.Context) error {
 // RESUMED arrived), and the error that ended it.
 func (s *shard) connect(lifeCtx context.Context) (resuming, healthy bool, err error) {
 	t := &s.m.t
-	resuming, rawURL := s.target()
+	// Resume on the session's own URL when there is a session, otherwise
+	// Identify on the cached gateway URL.
+	sess := s.session
+	resuming = sess.resumable()
+	rawURL := sess.resumeURL
 	if !resuming {
+		rawURL = s.m.gatewayURL()
 		// The daily Identify limit can mean hours of waiting. Wait before
 		// dialing, so no connection sits open meanwhile.
 		if err := s.m.waitIdentifyBudget(lifeCtx); err != nil {
@@ -158,7 +181,7 @@ func (s *shard) connect(lifeCtx context.Context) (resuming, healthy bool, err er
 		c.end(errShutdown)
 	})
 
-	err = c.serve(resuming)
+	err = c.serve(sess)
 
 	if !stopShutdown() {
 		<-shutdownDone // let the close-1000 handshake finish
@@ -166,34 +189,20 @@ func (s *shard) connect(lifeCtx context.Context) (resuming, healthy bool, err er
 	c.end(err)
 	c.wg.Wait()
 	s.detach(c)
-	return resuming, c.healthy.Load(), err
-}
-
-// target picks Resume on the session's resume URL when there is a session,
-// otherwise Identify on the cached gateway URL.
-func (s *shard) target() (resume bool, rawURL string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.sessionID != "" && s.resumeURL != "" {
-		return true, s.resumeURL
-	}
-	return false, s.m.gatewayURL()
+	return resuming, c.healthy, err
 }
 
 // resetSession drops the session so the shard identifies again. The guild set
 // is kept: GuildCount reports the last known count until READY replaces it.
 func (s *shard) resetSession() {
-	s.mu.Lock()
-	s.sessionID = ""
-	s.resumeURL = ""
-	s.mu.Unlock()
+	s.session = session{}
 	s.seq.Store(0)
 }
 
 func (s *shard) onReady(c *connection, r readyData) {
+	s.session = session{id: r.SessionID, resumeURL: r.ResumeGatewayURL}
+
 	s.mu.Lock()
-	s.sessionID = r.SessionID
-	s.resumeURL = r.ResumeGatewayURL
 	clear(s.guilds)
 	for _, g := range r.Guilds {
 		s.guilds[g.ID] = struct{}{}
@@ -202,7 +211,7 @@ func (s *shard) onReady(c *connection, r readyData) {
 	n := len(s.guilds)
 	s.mu.Unlock()
 
-	c.healthy.Store(true)
+	c.healthy = true
 	s.log.Info("gateway: ready", "guilds", n)
 	s.markReady()
 }
@@ -212,7 +221,7 @@ func (s *shard) onResumed(c *connection) {
 	s.conn = c
 	s.mu.Unlock()
 
-	c.healthy.Store(true)
+	c.healthy = true
 	s.log.Info("gateway: resumed", "seq", s.seq.Load())
 }
 
@@ -272,8 +281,8 @@ type connection struct {
 	cancel context.CancelCauseFunc
 
 	limit   *sendLimiter
-	acked   atomic.Bool
-	healthy atomic.Bool
+	acked   atomic.Bool // shared by the read loop and the heartbeat goroutine
+	healthy bool        // READY or RESUMED arrived; run goroutine only
 	beatNow chan struct{}
 	wg      sync.WaitGroup
 }
@@ -303,20 +312,21 @@ func (c *connection) end(cause error) {
 	_ = c.ws.CloseNow()
 }
 
-// serve runs Hello, starts heartbeating, sends Identify or Resume, and reads
-// until the connection ends. It returns why the connection ended.
+// serve runs Hello, starts heartbeating, resumes sess or identifies when
+// there is none, and reads until the connection ends. It returns why the
+// connection ended.
 //
 // The handshake runs beside the read loop because an Identify can wait
 // several seconds for its max_concurrency slot. Reading meanwhile keeps
 // heartbeat ACKs and Discord's heartbeat requests (op 1) handled.
-func (c *connection) serve(resuming bool) error {
+func (c *connection) serve(sess session) error {
 	interval, err := c.readHello()
 	if err != nil {
 		return c.causeOr(err)
 	}
 	c.wg.Go(func() { c.heartbeat(interval) })
 	c.wg.Go(func() {
-		if err := c.handshake(resuming); err != nil && c.ctx.Err() == nil {
+		if err := c.handshake(sess); err != nil && c.ctx.Err() == nil {
 			c.end(err)
 		}
 	})
@@ -356,15 +366,13 @@ func (c *connection) readHello() (time.Duration, error) {
 	return time.Duration(h.HeartbeatInterval) * time.Millisecond, nil
 }
 
-func (c *connection) handshake(resuming bool) error {
+// handshake sends Resume for sess, or Identify when sess is not resumable.
+func (c *connection) handshake(sess session) error {
 	s, m := c.s, c.s.m
-	if resuming {
-		s.mu.Lock()
-		sessionID := s.sessionID
-		s.mu.Unlock()
+	if sess.resumable() {
 		seq := s.seq.Load()
 		s.log.Info("gateway: resuming", "seq", seq)
-		return c.send(c.ctx, opResume, resumeData{Token: m.opts.Token, SessionID: sessionID, Seq: seq}, false)
+		return c.send(c.ctx, opResume, resumeData{Token: m.opts.Token, SessionID: sess.id, Seq: seq}, false)
 	}
 
 	// Discord counts max_concurrency when the Identify arrives, so the wait
@@ -372,7 +380,7 @@ func (c *connection) handshake(resuming bool) error {
 	if err := m.identify.wait(c.ctx, s.id); err != nil {
 		return err
 	}
-	if !m.takeIdentify() {
+	if !m.budget.take() {
 		return errIdentifyBudget
 	}
 	s.log.Info("gateway: identifying")

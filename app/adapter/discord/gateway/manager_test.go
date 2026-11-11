@@ -203,9 +203,9 @@ func TestFatalCloseDuringShutdownIsReturned(t *testing.T) {
 	stopped := make(chan error, 1)
 	go func() { stopped <- h.stop() }()
 	waitFor(t, "shutdown to start", func() bool {
-		h.m.mu.Lock()
-		defer h.m.mu.Unlock()
-		return h.m.draining
+		h.m.handlers.mu.Lock()
+		defer h.m.handlers.mu.Unlock()
+		return h.m.handlers.closed
 	})
 
 	// Discord closes the shard for good before the handler finishes.
@@ -239,8 +239,8 @@ func TestWaitIdentifyBudgetWaitsOutExhaustedBudget(t *testing.T) {
 	if m.budget.remaining != 5 {
 		t.Fatalf("remaining = %d, want 5 (waiting spends nothing)", m.budget.remaining)
 	}
-	if !m.takeIdentify() || m.budget.remaining != 4 {
-		t.Fatalf("after takeIdentify remaining = %d, want 4", m.budget.remaining)
+	if !m.budget.take() || m.budget.remaining != 4 {
+		t.Fatalf("after take remaining = %d, want 4", m.budget.remaining)
 	}
 }
 
@@ -253,32 +253,5 @@ func TestWaitIdentifyBudgetStopsOnCancel(t *testing.T) {
 	defer cancel()
 	if err := m.waitIdentifyBudget(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("waitIdentifyBudget = %v, want DeadlineExceeded", err)
-	}
-}
-
-func TestTakeIdentify(t *testing.T) {
-	tests := []struct {
-		name          string
-		remaining     int
-		resetAt       time.Duration // from now
-		wantOK        bool
-		wantRemaining int
-	}{
-		{"spends one", 5, time.Hour, true, 4},
-		{"none left", 0, time.Hour, false, 0},
-		{"refills after the reset", 0, -time.Second, true, 999},
-	}
-	for _, tt := range tests {
-		info := &fakeInfo{}
-		m := NewManager(Options{Token: "t", Info: info})
-		m.budget = identifyBudget{total: 1000, remaining: tt.remaining, resetAt: time.Now().Add(tt.resetAt)}
-
-		if ok := m.takeIdentify(); ok != tt.wantOK || m.budget.remaining != tt.wantRemaining {
-			t.Errorf("%s: takeIdentify = %v with %d left, want %v with %d left",
-				tt.name, ok, m.budget.remaining, tt.wantOK, tt.wantRemaining)
-		}
-		if info.calls != 0 {
-			t.Errorf("%s: GatewayBot called %d times, want 0", tt.name, info.calls)
-		}
 	}
 }

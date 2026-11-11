@@ -72,3 +72,25 @@ func TestSleep(t *testing.T) {
 		t.Fatalf("sleep on a cancelled context = %v, want Canceled", err)
 	}
 }
+
+func TestIdentifyBudgetTake(t *testing.T) {
+	tests := []struct {
+		name          string
+		remaining     int
+		resetAt       time.Duration // from now
+		wantOK        bool
+		wantRemaining int
+	}{
+		{"spends one", 5, time.Hour, true, 4},
+		{"none left", 0, time.Hour, false, 0},
+		{"refills after the reset", 0, -time.Second, true, 999},
+	}
+	for _, tt := range tests {
+		b := identifyBudget{total: 1000, remaining: tt.remaining, resetAt: time.Now().Add(tt.resetAt)}
+
+		if ok := b.take(); ok != tt.wantOK || b.remaining != tt.wantRemaining {
+			t.Errorf("%s: take = %v with %d left, want %v with %d left",
+				tt.name, ok, b.remaining, tt.wantOK, tt.wantRemaining)
+		}
+	}
+}

@@ -40,11 +40,13 @@ func (l *sendLimiter) wait(ctx context.Context, heartbeat bool) error {
 	for {
 		l.mu.Lock()
 		now := time.Now()
+		// walk the l.sent list until a request that within the current window from now
 		if i := slices.IndexFunc(l.sent, func(t time.Time) bool { return now.Sub(t) < l.window }); i < 0 {
 			l.sent = l.sent[:0]
 		} else {
 			l.sent = slices.Delete(l.sent, 0, i)
 		}
+		// exit condition when total sent smaller then capacity
 		if len(l.sent) < capacity {
 			l.sent = append(l.sent, now)
 			l.mu.Unlock()
@@ -52,7 +54,7 @@ func (l *sendLimiter) wait(ctx context.Context, heartbeat bool) error {
 		}
 		// The send that must leave the window before this one fits.
 		delay := l.window - now.Sub(l.sent[len(l.sent)-capacity])
-		l.mu.Unlock()
+		l.mu.Unlock() // not deferred: released before sleeping, so other senders aren't blocked
 		if err := sleep(ctx, delay); err != nil {
 			return err
 		}
@@ -87,9 +89,60 @@ func (l *identifyLimiter) wait(ctx context.Context, shardID int) error {
 		at = next
 	}
 	l.next[key] = at.Add(l.interval)
-	l.mu.Unlock()
+	l.mu.Unlock() // not deferred: released before sleeping, so other shards can reserve their slots
 
 	return sleep(ctx, time.Until(at))
+}
+
+// identifyBudget counts down the daily session start limit, which every shard
+// shares. Reaching Discord's real limit gets the bot token reset, so shards
+// wait for the reset instead of identifying.
+type identifyBudget struct {
+	mu        sync.Mutex
+	total     int
+	remaining int
+	resetAt   time.Time
+}
+
+// set replaces the budget with a limit just fetched from /gateway/bot.
+func (b *identifyBudget) set(l SessionStartLimit) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.total = l.Total
+	b.remaining = l.Remaining
+	b.resetAt = time.Now().Add(l.ResetAfter)
+}
+
+// left reports how many Identifies remain, without spending one, and how
+// long until the limit resets.
+func (b *identifyBudget) left() (n int, untilReset time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.refill(time.Now())
+	return b.remaining, time.Until(b.resetAt)
+}
+
+// take spends one Identify, reporting false when none is left. It is called
+// right before sending, so a connection that fails before identifying spends
+// nothing.
+func (b *identifyBudget) take() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.refill(time.Now())
+	if b.remaining <= 0 {
+		return false
+	}
+	b.remaining--
+	return true
+}
+
+// refill restores the full budget once the reset time has passed. The caller
+// holds mu.
+func (b *identifyBudget) refill(now time.Time) {
+	if now.After(b.resetAt) && b.remaining < b.total {
+		b.remaining = b.total
+		b.resetAt = now.Add(24 * time.Hour)
+	}
 }
 
 // sleep waits for d or until ctx is done, returning ctx's error in that case.
