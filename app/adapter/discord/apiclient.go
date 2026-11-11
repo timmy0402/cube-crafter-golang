@@ -60,11 +60,12 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 			return resp, nil
 		}
 		wait := retryAfter(resp)
-		if err := sleep(req.Context(), wait); err != nil {
+		// Close before sleeping, so a wait cut short by ctx doesn't leave the
+		// body open.
+		if err := resp.Body.Close(); err != nil {
 			return nil, err
 		}
-		err = resp.Body.Close()
-		if err != nil {
+		if err := sleep(req.Context(), wait); err != nil {
 			return nil, err
 		}
 		req = next
