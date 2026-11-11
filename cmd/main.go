@@ -42,9 +42,9 @@ func run(logger *slog.Logger) error {
 		Intents: gateway.IntentGuilds,
 		Info:    discordService,
 		Logger:  logger,
-		Presence: &gateway.Presence{
+		Presence: &gateway.PresenceRequest{
 			Status:     gateway.StatusOnline,
-			Activities: []gateway.Activity{{Name: "/scramble", Type: gateway.ActivityPlaying}},
+			Activities: []gateway.ActivityRequest{{Name: "/scramble", Type: gateway.ActivityPlaying}},
 		},
 		// Placeholder until the router (app/endpoints) exists.
 		Handler: func(ctx context.Context, ev gateway.Event) {

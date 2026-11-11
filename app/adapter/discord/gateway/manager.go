@@ -46,9 +46,9 @@ type Options struct {
 	Info          BotInfoSource
 	Handler       Handler
 	Logger        *slog.Logger
-	Presence      *Presence     // initial presence, sent in Identify
-	ShardCount    int           // 0 uses the count recommended by /gateway/bot
-	ShutdownGrace time.Duration // longest wait for in-flight handlers; default 10 s
+	Presence      *PresenceRequest // initial presence, sent in Identify
+	ShardCount    int              // 0 uses the count recommended by /gateway/bot
+	ShutdownGrace time.Duration    // longest wait for in-flight handlers; default 10 s
 }
 
 // timings holds every delay the gateway uses, so tests can shrink them.
@@ -88,7 +88,7 @@ type Manager struct {
 	log  *slog.Logger
 	t    timings
 
-	presence  atomic.Pointer[Presence]
+	presence  atomic.Pointer[PresenceRequest]
 	ready     chan struct{}
 	readyLeft atomic.Int64
 	identify  *identifyLimiter
@@ -287,7 +287,7 @@ func (m *Manager) deliver(ev Event) {
 
 // UpdatePresence sends op 3 on every connected shard and keeps p for later
 // Identifies. A shard that is reconnecting picks it up when it identifies.
-func (m *Manager) UpdatePresence(ctx context.Context, p Presence) error {
+func (m *Manager) UpdatePresence(ctx context.Context, p PresenceRequest) error {
 	m.presence.Store(&p)
 	var errs []error
 	for _, s := range m.shardList() {

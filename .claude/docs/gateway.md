@@ -11,7 +11,7 @@ Reference: <https://docs.discord.com/developers/events/gateway>
 | File | Contents |
 |---|---|
 | `opcodes.go` | Opcode constants, `Intents`, `IntentGuilds`, and `APIVersion`, the single source of the API version (the REST client's base URL uses it too). Package doc. |
-| `payload.go` | Wire types (`payload`, `outbound`, hello, ready, identify, resume) and the public `Presence`, `Activity`, `Status`, `ActivityType` and `Event`. |
+| `payload.go` | Wire types, named for direction: sent ones end in `Request` (`payloadRequest`, `identifyRequest`, `resumeRequest`), received ones in `Response` (`payloadResponse`, `helloResponse`, `readyResponse`, `guildResponse`). Also the public `PresenceRequest`, `ActivityRequest`, `Status`, `ActivityType` and `Event`. |
 | `close.go` | Discord close codes, `classifyClose` / `classify` (what to do after a disconnect), and the exported `*CloseError`. |
 | `limiter.go` | `sendLimiter` (120 sends per 60 s per connection), `identifyLimiter` (one Identify per 5 s per rate-limit key), `identifyBudget` (the daily Identify count), and `sleep`. Each type locks itself. |
 | `shard.go` | One shard: the reconnect loop, plus `connection` (Hello, heartbeat, Identify/Resume, read loop, sending). |
@@ -33,7 +33,7 @@ gw := gateway.NewManager(gateway.Options{
     Info:     discord.NewService(discord.NewClient(httpClient, token)), // GET /gateway/bot
     Handler:  func(ctx context.Context, ev gateway.Event) { /* route ev */ },
     Logger:   logger,
-    Presence: &gateway.Presence{Status: gateway.StatusOnline, Activities: []gateway.Activity{{Name: "/scramble"}}},
+    Presence: &gateway.PresenceRequest{Status: gateway.StatusOnline, Activities: []gateway.ActivityRequest{{Name: "/scramble"}}},
     // ShardCount: 0 uses Discord's recommended count
     // ShutdownGrace: 0 means 10 s
 })

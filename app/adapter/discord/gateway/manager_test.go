@@ -108,12 +108,12 @@ func TestShardsIdentifyInBuckets(t *testing.T) {
 
 	c0 := fg.accept()
 	c0.hello(60_000)
-	id0 := decode[identifyData](t, c0.expect(opIdentify))
+	id0 := decode[identifyRequest](t, c0.expect(opIdentify))
 	at0 := time.Now()
 
 	c1 := fg.accept()
 	c1.hello(60_000)
-	id1 := decode[identifyData](t, c1.expect(opIdentify))
+	id1 := decode[identifyRequest](t, c1.expect(opIdentify))
 	gap := time.Since(at0)
 
 	if id0.Shard != [2]int{0, 2} || id1.Shard != [2]int{1, 2} {
@@ -146,9 +146,9 @@ func TestUpdatePresenceSendsOp3(t *testing.T) {
 	c.ready(fg, 1, "sess-1")
 	h.waitReady(t)
 
-	err := h.m.UpdatePresence(t.Context(), Presence{
+	err := h.m.UpdatePresence(t.Context(), PresenceRequest{
 		Status:     StatusIdle,
-		Activities: []Activity{{Name: "/daily", Type: ActivityWatching}},
+		Activities: []ActivityRequest{{Name: "/daily", Type: ActivityWatching}},
 	})
 	if err != nil {
 		t.Fatal(err)

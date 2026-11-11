@@ -60,14 +60,14 @@ func (fg *fakeGateway) accept() *fakeConn {
 	}
 }
 
-// clientMsg is a payload received from the client.
-type clientMsg struct {
+// clientRequest is a payload received from the client.
+type clientRequest struct {
 	Op Opcode         `json:"op"`
 	D  jsontext.Value `json:"d"`
 }
 
-// serverMsg is a payload sent to the client.
-type serverMsg struct {
+// serverResponse is a payload sent to the client.
+type serverResponse struct {
 	Op Opcode `json:"op"`
 	D  any    `json:"d"`
 	S  *int64 `json:"s,omitzero"`
@@ -81,8 +81,8 @@ type fakeConn struct {
 	ws      *websocket.Conn
 	url     *url.URL
 	autoAck atomic.Bool
-	msgs    chan clientMsg
-	beats   chan clientMsg
+	msgs    chan clientRequest
+	beats   chan clientRequest
 
 	done     chan struct{} // closed when the connection ends
 	closeErr error         // the read error that ended it; valid after done
@@ -94,8 +94,8 @@ func newFakeConn(t *testing.T, ws *websocket.Conn, u *url.URL) *fakeConn {
 		t:     t,
 		ws:    ws,
 		url:   u,
-		msgs:  make(chan clientMsg, 64),
-		beats: make(chan clientMsg, 256),
+		msgs:  make(chan clientRequest, 64),
+		beats: make(chan clientRequest, 256),
 		done:  make(chan struct{}),
 	}
 	c.autoAck.Store(true)
@@ -112,7 +112,7 @@ func (c *fakeConn) readLoop() {
 			c.closeErr, c.closedAt = err, time.Now()
 			return
 		}
-		var m clientMsg
+		var m clientRequest
 		if json.Unmarshal(data, &m) != nil {
 			continue
 		}
@@ -122,7 +122,7 @@ func (c *fakeConn) readLoop() {
 			default:
 			}
 			if c.autoAck.Load() {
-				c.send(serverMsg{Op: opHeartbeatACK})
+				c.send(serverResponse{Op: opHeartbeatACK})
 			}
 			continue
 		}
@@ -130,7 +130,7 @@ func (c *fakeConn) readLoop() {
 	}
 }
 
-func (c *fakeConn) send(m serverMsg) {
+func (c *fakeConn) send(m serverResponse) {
 	b, err := json.Marshal(m)
 	if err != nil {
 		panic(err)
@@ -141,17 +141,17 @@ func (c *fakeConn) send(m serverMsg) {
 }
 
 func (c *fakeConn) hello(intervalMS int64) {
-	c.send(serverMsg{Op: opHello, D: map[string]any{"heartbeat_interval": intervalMS}})
+	c.send(serverResponse{Op: opHello, D: map[string]any{"heartbeat_interval": intervalMS}})
 }
 
-func (c *fakeConn) op(op Opcode, d any) { c.send(serverMsg{Op: op, D: d}) }
+func (c *fakeConn) op(op Opcode, d any) { c.send(serverResponse{Op: op, D: d}) }
 
 func (c *fakeConn) dispatch(seq int64, typ string, d any) {
-	c.send(serverMsg{Op: opDispatch, D: d, S: new(seq), T: typ})
+	c.send(serverResponse{Op: opDispatch, D: d, S: new(seq), T: typ})
 }
 
 // expect returns the next non-heartbeat payload and fails unless it has op.
-func (c *fakeConn) expect(op Opcode) clientMsg {
+func (c *fakeConn) expect(op Opcode) clientRequest {
 	c.t.Helper()
 	select {
 	case m := <-c.msgs:
@@ -164,7 +164,7 @@ func (c *fakeConn) expect(op Opcode) clientMsg {
 	case <-time.After(testTimeout):
 		c.t.Fatalf("timed out waiting for op %d", op)
 	}
-	return clientMsg{}
+	return clientRequest{}
 }
 
 // waitBeat waits for a heartbeat whose d is want.
@@ -297,7 +297,7 @@ func startManager(t *testing.T, fg *fakeGateway, setup setupFunc) *harness {
 		Intents:  IntentGuilds,
 		Info:     info,
 		Logger:   slog.New(slog.DiscardHandler),
-		Presence: &Presence{Status: StatusOnline},
+		Presence: &PresenceRequest{Status: StatusOnline},
 		Handler:  func(_ context.Context, ev Event) { events <- ev },
 	}
 	tm := testTimings()
@@ -358,7 +358,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-func decode[T any](t *testing.T, m clientMsg) T {
+func decode[T any](t *testing.T, m clientRequest) T {
 	t.Helper()
 	var v T
 	if err := json.Unmarshal(m.D, &v); err != nil {

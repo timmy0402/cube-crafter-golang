@@ -20,7 +20,7 @@ func TestIdentifyDispatchAndHeartbeat(t *testing.T) {
 	}
 	c.hello(50)
 
-	id := decode[identifyData](t, c.expect(opIdentify))
+	id := decode[identifyRequest](t, c.expect(opIdentify))
 	if id.Token != "test-token" {
 		t.Errorf("identify token = %q", id.Token)
 	}
@@ -125,8 +125,8 @@ func TestReconnectResumesOnResumeURL(t *testing.T) {
 		t.Fatalf("resume query = %q", c2.url.RawQuery)
 	}
 	c2.hello(60_000)
-	r := decode[resumeData](t, c2.expect(opResume))
-	want := resumeData{Token: "test-token", SessionID: "sess-1", Seq: 3}
+	r := decode[resumeRequest](t, c2.expect(opResume))
+	want := resumeRequest{Token: "test-token", SessionID: "sess-1", Seq: 3}
 	if r != want {
 		t.Fatalf("resume = %+v, want %+v", r, want)
 	}
@@ -158,7 +158,7 @@ func TestMissedACKDropsConnectionAndResumes(t *testing.T) {
 		t.Fatalf("reconnected to %q, want the resume URL", c2.url.Path)
 	}
 	c2.hello(60_000)
-	if r := decode[resumeData](t, c2.expect(opResume)); r.SessionID != "sess-1" || r.Seq != 1 {
+	if r := decode[resumeRequest](t, c2.expect(opResume)); r.SessionID != "sess-1" || r.Seq != 1 {
 		t.Fatalf("resume = %+v", r)
 	}
 }
@@ -275,7 +275,7 @@ func TestIdentifyBudgetIsAwaitedBeforeDialing(t *testing.T) {
 
 func TestSendRejectsOversizedPayload(t *testing.T) {
 	c := &connection{}
-	p := Presence{Status: StatusOnline, Activities: []Activity{{Name: strings.Repeat("x", maxPayloadSize)}}}
+	p := PresenceRequest{Status: StatusOnline, Activities: []ActivityRequest{{Name: strings.Repeat("x", maxPayloadSize)}}}
 	if err := c.send(t.Context(), opPresenceUpdate, p, false); !errors.Is(err, ErrPayloadTooLarge) {
 		t.Fatalf("send = %v, want ErrPayloadTooLarge", err)
 	}

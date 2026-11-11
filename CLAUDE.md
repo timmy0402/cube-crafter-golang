@@ -50,6 +50,7 @@ app/platform/            config/, log/, scheduler/, shutdown/
 - **Routing:** commands are routed by name and subcommand. Components and modals use a path-style `custom_id` (`timer/{id}/stop`, at most 100 chars). Handlers share one signature, and middleware logs commands and upserts `guild_members (user_id, guild_id)`, which is what `/leaderboard` reads instead of a member cache.
 - **Exactly one replica.** A second one would open a second gateway session and answer everything twice. Timer sessions are also kept in memory.
 - **REST client:** sends `Authorization: Bot …` and a `DiscordBot (url, version)` User-Agent, and on a 429 waits out `retry_after` (or the `Retry-After` header) and retries, up to 3 times. There is no per-bucket rate limiter.
+- **Wire type names:** a struct that the bot sends to Discord ends in `Request` (`identifyRequest`, `PresenceRequest`), and one it receives ends in `Response` (`helloResponse`, `gatewayBotResponse`). This covers REST bodies and gateway payloads, including nested structs and test fakes. The suffix gives the direction only, so a gateway event that answers nothing is still a `Response`. Types the bot converts a body into (`BotInfo`, `Event`) get no suffix. Field names, enum types and constants keep plain names (`Options.Presence`, `ActivityType`).
 - **Data conventions:**
   - Times are `integer` centiseconds (`raw_cs`) with a separate `penalty` text (`Completed` / `+2` / `DNF`); a `+2` is never folded into the stored time.
   - Personal bests are always recomputed from full history.

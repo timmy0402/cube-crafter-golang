@@ -199,7 +199,7 @@ func (s *shard) resetSession() {
 	s.seq.Store(0)
 }
 
-func (s *shard) onReady(c *connection, r readyData) {
+func (s *shard) onReady(c *connection, r readyResponse) {
 	s.session = session{id: r.SessionID, resumeURL: r.ResumeGatewayURL}
 
 	s.mu.Lock()
@@ -227,7 +227,7 @@ func (s *shard) onResumed(c *connection) {
 
 // trackGuild keeps the guild set current. A GUILD_DELETE with unavailable set
 // is an outage, not a removal, so the guild stays counted.
-func (s *shard) trackGuild(created bool, g guildRef) {
+func (s *shard) trackGuild(created bool, g guildResponse) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
@@ -349,14 +349,14 @@ func (c *connection) readHello() (time.Duration, error) {
 	if err != nil {
 		return 0, fmt.Errorf("gateway: read hello: %w", err)
 	}
-	var p payload
+	var p payloadResponse
 	if err := json.Unmarshal(data, &p, decodeOpts); err != nil {
 		return 0, fmt.Errorf("gateway: decode hello: %w", err)
 	}
 	if p.Op != opHello {
 		return 0, fmt.Errorf("gateway: expected hello (op 10), got op %d", p.Op)
 	}
-	var h helloData
+	var h helloResponse
 	if err := json.Unmarshal(p.D, &h, decodeOpts); err != nil {
 		return 0, fmt.Errorf("gateway: decode hello: %w", err)
 	}
@@ -372,7 +372,7 @@ func (c *connection) handshake(sess session) error {
 	if sess.resumable() {
 		seq := s.seq.Load()
 		s.log.Info("gateway: resuming", "seq", seq)
-		return c.send(c.ctx, opResume, resumeData{Token: m.opts.Token, SessionID: sess.id, Seq: seq}, false)
+		return c.send(c.ctx, opResume, resumeRequest{Token: m.opts.Token, SessionID: sess.id, Seq: seq}, false)
 	}
 
 	// Discord counts max_concurrency when the Identify arrives, so the wait
@@ -385,10 +385,10 @@ func (c *connection) handshake(sess session) error {
 	}
 	s.log.Info("gateway: identifying")
 	defer s.markIdentified()
-	return c.send(c.ctx, opIdentify, identifyData{
+	return c.send(c.ctx, opIdentify, identifyRequest{
 		Token:   m.opts.Token,
 		Intents: m.opts.Intents,
-		Properties: identifyProperties{
+		Properties: identifyPropertiesRequest{
 			OS:      runtime.GOOS,
 			Browser: identifyName,
 			Device:  identifyName,
@@ -446,7 +446,7 @@ func (c *connection) readLoop() error {
 
 // handle processes one received payload. A non-nil error ends the connection.
 func (c *connection) handle(data []byte) error {
-	var p payload
+	var p payloadResponse
 	if err := json.Unmarshal(data, &p, decodeOpts); err != nil {
 		c.s.log.Warn("gateway: dropping undecodable payload", "err", err)
 		return nil
@@ -477,7 +477,7 @@ func (c *connection) handle(data []byte) error {
 	return nil
 }
 
-func (c *connection) dispatch(p payload) {
+func (c *connection) dispatch(p payloadResponse) {
 	s := c.s
 	if p.S != nil {
 		s.seq.Store(*p.S)
@@ -485,7 +485,7 @@ func (c *connection) dispatch(p payload) {
 
 	switch p.T {
 	case "READY":
-		var r readyData
+		var r readyResponse
 		if err := json.Unmarshal(p.D, &r, decodeOpts); err != nil {
 			s.log.Error("gateway: undecodable READY", "err", err)
 			break
@@ -494,7 +494,7 @@ func (c *connection) dispatch(p payload) {
 	case "RESUMED":
 		s.onResumed(c)
 	case "GUILD_CREATE", "GUILD_DELETE":
-		var g guildRef
+		var g guildResponse
 		if err := json.Unmarshal(p.D, &g, decodeOpts); err != nil {
 			s.log.Warn("gateway: undecodable guild event", "type", p.T, "err", err)
 			break
@@ -509,7 +509,7 @@ func (c *connection) dispatch(p payload) {
 // Writes get their own timeout and are never cut short by ctx: an aborted
 // write would close the connection.
 func (c *connection) send(ctx context.Context, op Opcode, d any, heartbeat bool) error {
-	b, err := json.Marshal(outbound{Op: op, D: d})
+	b, err := json.Marshal(payloadRequest{Op: op, D: d})
 	if err != nil {
 		return fmt.Errorf("gateway: encode op %d: %w", op, err)
 	}

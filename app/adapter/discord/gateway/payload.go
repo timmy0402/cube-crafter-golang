@@ -16,52 +16,52 @@ var decodeOpts = json.JoinOptions(
 	jsontext.AllowInvalidUTF8(true),
 )
 
-// payload is every message received from the gateway.
-type payload struct {
+// payloadResponse is every message received from the gateway.
+type payloadResponse struct {
 	Op Opcode         `json:"op"`
 	D  jsontext.Value `json:"d"`
 	S  *int64         `json:"s"`
 	T  string         `json:"t"`
 }
 
-// outbound is every message sent to the gateway.
-type outbound struct {
+// payloadRequest is every message sent to the gateway.
+type payloadRequest struct {
 	Op Opcode `json:"op"`
 	D  any    `json:"d"`
 }
 
-type helloData struct {
+type helloResponse struct {
 	HeartbeatInterval int64 `json:"heartbeat_interval"` // milliseconds
 }
 
-type readyData struct {
-	SessionID        string     `json:"session_id"`
-	ResumeGatewayURL string     `json:"resume_gateway_url"`
-	Guilds           []guildRef `json:"guilds"`
+type readyResponse struct {
+	SessionID        string          `json:"session_id"`
+	ResumeGatewayURL string          `json:"resume_gateway_url"`
+	Guilds           []guildResponse `json:"guilds"`
 }
 
-// guildRef is the part of a guild object the gateway needs for its guild
+// guildResponse is the part of a guild object the gateway needs for its guild
 // count. GUILD_CREATE sends the full object; the rest is ignored.
-type guildRef struct {
+type guildResponse struct {
 	ID          int64 `json:"id,string"`
 	Unavailable bool  `json:"unavailable"`
 }
 
-type identifyData struct {
-	Token      string             `json:"token"`
-	Intents    Intents            `json:"intents"`
-	Properties identifyProperties `json:"properties"`
-	Shard      [2]int             `json:"shard"`
-	Presence   *Presence          `json:"presence,omitzero"`
+type identifyRequest struct {
+	Token      string                    `json:"token"`
+	Intents    Intents                   `json:"intents"`
+	Properties identifyPropertiesRequest `json:"properties"`
+	Shard      [2]int                    `json:"shard"`
+	Presence   *PresenceRequest          `json:"presence,omitzero"`
 }
 
-type identifyProperties struct {
+type identifyPropertiesRequest struct {
 	OS      string `json:"os"`
 	Browser string `json:"browser"`
 	Device  string `json:"device"`
 }
 
-type resumeData struct {
+type resumeRequest struct {
 	Token     string `json:"token"`
 	SessionID string `json:"session_id"`
 	Seq       int64  `json:"seq"`
@@ -91,21 +91,21 @@ const (
 	ActivityCompeting ActivityType = 5
 )
 
-// Activity is one entry in a presence's activity list.
-type Activity struct {
+// ActivityRequest is one entry in a presence's activity list.
+type ActivityRequest struct {
 	Name  string       `json:"name"`
 	Type  ActivityType `json:"type"`
 	State string       `json:"state,omitempty"`
 	URL   string       `json:"url,omitempty"`
 }
 
-// Presence is sent in Identify and as op 3 Presence Update. Discord requires
-// every field, so none are omitted: a nil Since is sent as null.
-type Presence struct {
-	Since      *int64     `json:"since"` // Unix ms when the bot went idle
-	Activities []Activity `json:"activities"`
-	Status     Status     `json:"status"`
-	AFK        bool       `json:"afk"`
+// PresenceRequest is sent in Identify and as op 3 Presence Update. Discord
+// requires every field, so none are omitted: a nil Since is sent as null.
+type PresenceRequest struct {
+	Since      *int64            `json:"since"` // Unix ms when the bot went idle
+	Activities []ActivityRequest `json:"activities"`
+	Status     Status            `json:"status"`
+	AFK        bool              `json:"afk"`
 }
 
 // Event is one dispatch (op 0) delivered to the Handler.
