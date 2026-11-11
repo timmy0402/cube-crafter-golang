@@ -19,14 +19,7 @@ Reference: <https://docs.discord.com/developers/events/gateway>
 
 REST support is in the parent package `app/adapter/discord`:
 
-- `apiclient.go`: `Client` only makes API calls and returns the raw `*http.Response`, for example `GetGatewayBot(ctx)`. `Do` adds the `Authorization: Bot …` and `User-Agent: DiscordBot (…)` headers and keeps every request within Discord's rate limits. A 429 is waited out and the request sent again, up to 3 times, after which the 429 response is returned.
-- `ratelimit.go`: the rate limiter behind `Do`.
-  - It tracks each limit by the `X-RateLimit-Bucket` hash plus the top-level resource (channel ID, guild ID, webhook ID plus token, or interaction ID).
-  - It sends one request at a time per bucket, and waits while a bucket's `X-RateLimit-Remaining` is 0 until `X-RateLimit-Reset-After`.
-  - A 429 waits `retry_after`, or the `Retry-After` header if the body has none.
-  - After a global 429, every request except interaction endpoints (`/interactions/…` and `/webhooks/{id}/{token}/…`) waits.
-  - Buckets nobody is using are dropped once a minute.
-  - There is no up-front 50 requests/s global limiter. Only a global 429 is handled.
+- `apiclient.go`: `Client` only makes API calls and returns the raw `*http.Response`, for example `GetGatewayBot(ctx)`. `Do` adds the `Authorization: Bot …` and `User-Agent: DiscordBot (…)` headers. There is no up-front rate limiter: `X-RateLimit-*` headers are ignored. A 429 waits `retry_after` from the body, or the `Retry-After` header if the body has none (Cloudflare), then the request is sent again, up to 3 times, after which the 429 response is returned. The wait is per request: a global 429 does not hold back other requests.
 - `service.go`: `Service` wraps `Client`. It checks the status with `checkStatus`, decodes the body and converts it to bot types. `Service.GatewayBot` implements `gateway.BotInfoSource`.
 
 Dependencies only point toward `gateway`. `discord` imports `gateway` for `BotInfo`, and `gateway` never imports `discord`.

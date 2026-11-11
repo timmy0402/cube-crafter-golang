@@ -3,7 +3,12 @@ package discord
 import (
 	"cmp"
 	"context"
+	"encoding/json/v2"
+	"io"
+	"math"
 	"net/http"
+	"strconv"
+	"time"
 
 	"cubecrafter/app/adapter/discord/gateway"
 )
@@ -15,11 +20,17 @@ const apiURL = "https://discord.com/api/v" + gateway.APIVersion
 // DiscordBot ($url, $versionNumber).
 const userAgent = "DiscordBot (https://github.com/timmy0402/cube-crafter-golang, 0.1.0)"
 
+const (
+	// maxRetries is how many times one request is sent again after a 429.
+	maxRetries = 3
+	// fallbackRetryAfter is the wait after a 429 that gives no retry time.
+	fallbackRetryAfter = time.Second
+)
+
 // Client makes raw calls to the Discord REST API. Create it with NewClient.
 type Client struct {
 	HTTPClient *http.Client
 	token      string
-	limits     *rateLimiter
 }
 
 // NewClient returns a REST client that authenticates as the bot. A nil
@@ -28,29 +39,19 @@ func NewClient(httpClient *http.Client, token string) *Client {
 	return &Client{
 		HTTPClient: cmp.Or(httpClient, http.DefaultClient),
 		token:      token,
-		limits:     newRateLimiter(),
 	}
 }
 
-// Do sends req with the bot's Authorization and User-Agent headers, within
-// Discord's rate limits. A 429 is waited out and the request sent again, up
-// to maxRetries times, after which the 429 response is returned. A request
-// with a body is only sent again if req.GetBody can recreate it, which
+// Do sends req with the bot's Authorization and User-Agent headers. On a 429
+// it waits as long as Discord says and sends the request again, up to
+// maxRetries times, after which the 429 response is returned. A request with a
+// body is only sent again if req.GetBody can recreate it, which
 // http.NewRequest arranges for in-memory bodies.
 func (c *Client) Do(req *http.Request) (*http.Response, error) {
 	req.Header.Set("Authorization", "Bot "+c.token)
 	req.Header.Set("User-Agent", userAgent)
-	r := parseRoute(req.Method, req.URL.Path)
 	for attempt := 0; ; attempt++ {
-		b, err := c.limits.acquire(req.Context(), r)
-		if err != nil {
-			return nil, err
-		}
 		resp, err := c.HTTPClient.Do(req)
-		if err == nil {
-			c.limits.update(r, b, resp)
-		}
-		c.limits.release(b)
 		if err != nil || resp.StatusCode != http.StatusTooManyRequests || attempt == maxRetries {
 			return resp, err
 		}
@@ -58,7 +59,14 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 		if !ok {
 			return resp, nil
 		}
-		resp.Body.Close()
+		wait := retryAfter(resp)
+		if err := sleep(req.Context(), wait); err != nil {
+			return nil, err
+		}
+		err = resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
 		req = next
 	}
 }
@@ -78,6 +86,44 @@ func resendable(req *http.Request) (*http.Request, bool) {
 	}
 	next.Body = body
 	return next, true
+}
+
+// retryAfter reads how long a 429 response says to wait: retry_after from the
+// JSON body, or the Retry-After header for a 429 from Cloudflare, which has no
+// JSON body. It consumes the body.
+func retryAfter(resp *http.Response) time.Duration {
+	var body struct {
+		RetryAfter float64 `json:"retry_after"`
+	}
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+	if json.Unmarshal(data, &body) == nil && body.RetryAfter > 0 {
+		return time.Duration(body.RetryAfter * float64(time.Second))
+	}
+	if after, ok := parseSeconds(resp.Header.Get("Retry-After")); ok {
+		return after
+	}
+	return fallbackRetryAfter
+}
+
+// parseSeconds parses a number of seconds, which may have a fraction.
+func parseSeconds(s string) (time.Duration, bool) {
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || !(f >= 0) || math.IsInf(f, 1) {
+		return 0, false
+	}
+	return time.Duration(f * float64(time.Second)), true
+}
+
+// sleep waits for d or until ctx is done.
+func sleep(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func (c *Client) GetGatewayBot(ctx context.Context) (*http.Response, error) {

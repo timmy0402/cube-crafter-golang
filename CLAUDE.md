@@ -49,7 +49,7 @@ app/platform/            config/, log/, scheduler/, shutdown/
 - **Interactions** arrive as `INTERACTION_CREATE`. Answer via `POST /interactions/{id}/{token}/callback` within 3 s. Defer (type 5, or type 6 for component updates) for anything calling the Scrambler, then edit `PATCH /webhooks/{app_id}/{token}/messages/@original`. A modal (type 9) can't follow a deferral. Tokens last 15 minutes. Handle each interaction on its own goroutine so the heartbeat is never blocked.
 - **Routing:** commands are routed by name and subcommand. Components and modals use a path-style `custom_id` (`timer/{id}/stop`, at most 100 chars). Handlers share one signature, and middleware logs commands and upserts `guild_members (user_id, guild_id)`, which is what `/leaderboard` reads instead of a member cache.
 - **Exactly one replica.** A second one would open a second gateway session and answer everything twice. Timer sessions are also kept in memory.
-- **REST client:** sends `Authorization: Bot …` and a `DiscordBot (url, version)` User-Agent, tracks per-bucket rate limits from `X-RateLimit-*` headers, and waits out 429 `retry_after`.
+- **REST client:** sends `Authorization: Bot …` and a `DiscordBot (url, version)` User-Agent, and on a 429 waits out `retry_after` (or the `Retry-After` header) and retries, up to 3 times. There is no per-bucket rate limiter.
 - **Data conventions:**
   - Times are `integer` centiseconds (`raw_cs`) with a separate `penalty` text (`Completed` / `+2` / `DNF`); a `+2` is never folded into the stored time.
   - Personal bests are always recomputed from full history.
