@@ -17,6 +17,7 @@ Go 1.27.3, module `cubecrafter`. Prefer the standard library.
 
 ```sh
 go run ./cmd                     # run the bot (from repo root: config.yaml is read from the working directory)
+go run ./cmd/migrate up          # apply migrations/ to the database in config.yaml (deploy step, never on boot); `down` reverts all
 go run ./cmd register            # planned: bulk-overwrite slash commands (deploy step, not on boot)
 go build ./...
 go test ./...
@@ -29,13 +30,15 @@ go vet ./...
 Everything lives under `app/` (not Go's `internal/`). Several folders exist but are still empty.
 
 ```
-cmd/main.go              composition root; the only place implementations are wired
+cmd/main.go              composition root; the only place implementations are wired. Starts the bot, takes no arguments
+cmd/migrate/             separate binary: applies or reverts migrations/ (`up` | `down`)
 cmd/migratedata/         planned: one-shot Azure SQL → PostgreSQL copy
 app/domain/              pure rules (puzzle, solve, challenge, reminder, user) — stdlib only
 app/usecase/             planned (not created yet): use cases + ports.go interfaces
 app/endpoints/           inbound: router.go, command/, component/, embed/, session/
 app/adapter/discord/     REST client (apiclient.go); gateway/ subpackage for the websocket
-app/adapter/postgres/    pgx repositories + TxManager
+app/adapter/postgres/    pgx Client (sqlclient.go), row structs (model.go), one query file per table, Migrate
+migrations/              golang-migrate SQL pairs, one up/down pair per table, embedded (migrations.go)
 app/adapter/{scrambler,botlist,topgg,imaging}/
 app/storage/             Azure Blob client (algorithm images)
 app/catalog/             OLL/PLL data, embedded + preloaded images
@@ -47,10 +50,12 @@ app/platform/            config/, log/, scheduler/, shutdown/
 - **Dependency direction:** `app/domain` imports only the stdlib. `app/usecase` depends on interfaces in `ports.go`, never on a concrete adapter. `app/endpoints`, `app/adapter/*` and `app/storage` import domain/usecase, never the reverse. A CI import-guard test is planned to enforce this.
 - **Gateway** (`app/adapter/discord/gateway`): Hello → heartbeat with jitter → Identify. Track the sequence number. If no Heartbeat ACK arrives, treat the connection as dead and resume. On op 7 Reconnect, Resume via `resume_gateway_url`. On op 9 Invalid Session, resume when `d` is true, otherwise re-identify. Fail hard on close codes 4004 and 4010–4014. Intents: `GUILDS` only, with no privileged intents. Design for sharding (shard count from `GET /gateway/bot`). Presence/status rotation uses op 3. Implemented; read `.claude/docs/gateway.md` (files, API, reconnect rules, limits, shutdown, tests) before changing it.
 - **Interactions** arrive as `INTERACTION_CREATE`. Answer via `POST /interactions/{id}/{token}/callback` within 3 s. Defer (type 5, or type 6 for component updates) for anything calling the Scrambler, then edit `PATCH /webhooks/{app_id}/{token}/messages/@original`. A modal (type 9) can't follow a deferral. Tokens last 15 minutes. Handle each interaction on its own goroutine so the heartbeat is never blocked.
-- **Routing:** commands are routed by name and subcommand. Components and modals use a path-style `custom_id` (`timer/{id}/stop`, at most 100 chars). Handlers share one signature, and middleware logs commands and upserts `guild_members (user_id, guild_id)`, which is what `/leaderboard` reads instead of a member cache.
+- **Routing:** commands are routed by name and subcommand. Components and modals use a path-style `custom_id` (`timer/{id}/stop`, at most 100 chars). Handlers share one signature, and middleware logs commands.
+- **Server membership (planned, for `/leaderboard`):** there is no membership table. Page through REST `GET /guilds/{id}/members` (1000 per call), match the ids against `users.discord_id`, and keep each guild's id list in memory for a few minutes. The endpoint needs the Server Members intent enabled on the application, which is approved; the gateway still identifies with `GUILDS` only.
 - **Exactly one replica.** A second one would open a second gateway session and answer everything twice. Timer sessions are also kept in memory.
 - **REST client:** sends `Authorization: Bot …` and a `DiscordBot (url, version)` User-Agent, and on a 429 waits out `retry_after` (or the `Retry-After` header) and retries, up to 3 times. There is no per-bucket rate limiter.
 - **Wire type names:** a struct that the bot sends to Discord ends in `Request` (`identifyRequest`, `PresenceRequest`), and one it receives ends in `Response` (`helloResponse`, `gatewayBotResponse`). This covers REST bodies and gateway payloads, including nested structs and test fakes. The suffix gives the direction only, so a gateway event that answers nothing is still a `Response`. Types the bot converts a body into (`BotInfo`, `Event`) get no suffix. Field names, enum types and constants keep plain names (`Options.Presence`, `ActivityType`).
+- **Postgres adapter** (`app/adapter/postgres`): one `Client` built from a `*pgxpool.Pool` (`NewPool` pings at startup). Each table has a struct with `db` tags in `model.go` and its queries as `Client` methods in its own file (`User` → `user.go`: `GetUser`, `EnsureUser`). Method names include the table, since they share one receiver. Methods return row structs until `app/domain` exists. Transactions use `c.WithTx(ctx, func(tx *Client) error {…})`: `tx` runs every method in the transaction, so no method takes a tx parameter. A nested `WithTx` is a savepoint. Scan with `pgx.CollectOneRow`/`CollectRows` + `pgx.RowToStructByName`, and prefix errors with `postgres:`.
 - **Data conventions:**
   - Times are `integer` centiseconds (`raw_cs`) with a separate `penalty` text (`Completed` / `+2` / `DNF`); a `+2` is never folded into the stored time.
   - Personal bests are always recomputed from full history.
@@ -61,8 +66,13 @@ app/platform/            config/, log/, scheduler/, shutdown/
 ## Testing
 
 - Domain tests are table-driven and need no DB or network.
-- Repository tests run against a real PostgreSQL container, not mocks.
+- Repository tests run against a real PostgreSQL, not mocks. They read `TEST_DATABASE_URL` and skip when it is unset. Point it at a throwaway database, because the tests revert all migrations and truncate every table:
+  ```sh
+  docker run -d --rm --name cubecrafter-pg -e POSTGRES_PASSWORD=dev -e POSTGRES_DB=cubecrafter -p 5432:5432 postgres:17
+  TEST_DATABASE_URL='postgres://postgres:dev@localhost:5432/cubecrafter?sslmode=disable' go test ./app/adapter/postgres/
+  ```
+  `-race` needs cgo, which the Windows dev machine doesn't have enabled.
 
 ## Config
 
-`config.yaml` is gitignored (holds secrets). Copy `config.yaml.dist` to `config.yaml` and fill it in. The template has no `postgres` section yet, and `PostgresConfig` has no database name or sslmode. Compare against `app/platform/config/config.go`. The plan describes env-var config instead; that difference is known and not yet reconciled.
+`config.yaml` is gitignored (holds secrets). Copy `config.yaml.dist` to `config.yaml` and fill it in. `ReadConfig` fails if `postgres.host`, `username` or `database` is missing, and `PostgresConfig.ConnString()` builds the escaped `postgres://` URL (`ssl_mode`: `disable` locally, `require` on Azure). The build plan says env vars and `DATABASE_URL`; this repo deliberately reads `config.yaml` instead, so deploying to Container Apps needs it mounted as a secret file.

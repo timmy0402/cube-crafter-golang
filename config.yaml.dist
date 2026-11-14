@@ -1,6 +1,13 @@
 discord:
   token: ""
   application_id: ""
+postgres:
+  host: "localhost"
+  port: "5432"
+  username: ""
+  password: ""
+  database: "cubecrafter"
+  ssl_mode: ""
 topgg:
   token: ""
 botlist:

@@ -1,0 +1,68 @@
+package postgres
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// testPool is connected to TEST_DATABASE_URL, or nil when it is unset, in
+// which case every database test skips. Point it at a throwaway database: the
+// tests revert all migrations and truncate every table.
+var testPool *pgxpool.Pool
+
+func TestMain(m *testing.M) {
+	os.Exit(runTests(m))
+}
+
+func runTests(m *testing.M) int {
+	connString := os.Getenv("TEST_DATABASE_URL")
+	if connString == "" {
+		return m.Run()
+	}
+	// Up, down, up: checks that every down migration reverts its up cleanly.
+	for _, direction := range []string{"up", "down", "up"} {
+		if err := Migrate(connString, direction); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
+	pool, err := NewPool(context.Background(), connString)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer pool.Close()
+	testPool = pool
+	return m.Run()
+}
+
+// newTestClient returns a Client on an empty database, or skips the test
+// when TEST_DATABASE_URL is unset. Tests that use it must not run in parallel.
+func newTestClient(t *testing.T) *Client {
+	t.Helper()
+	if testPool == nil {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	_, err := testPool.Exec(t.Context(), `
+		TRUNCATE users, solve_times, user_stats, daily_scrambles, daily_solves,
+		         daily_reminders, command_log, command_track
+		RESTART IDENTITY CASCADE`)
+	if err != nil {
+		t.Fatalf("truncate: %v", err)
+	}
+	return NewClient(testPool)
+}
+
+// count returns the number of rows in table.
+func count(t *testing.T, c *Client, table string) int {
+	t.Helper()
+	var n int
+	if err := c.db.QueryRow(t.Context(), "SELECT count(*) FROM "+table).Scan(&n); err != nil {
+		t.Fatalf("count %s: %v", table, err)
+	}
+	return n
+}

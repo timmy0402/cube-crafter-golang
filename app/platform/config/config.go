@@ -1,6 +1,10 @@
 package config
 
 import (
+	"cmp"
+	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 
@@ -24,6 +28,39 @@ type PostgresConfig struct {
 	Port     string `yaml:"port"`
 	Username string `yaml:"username"`
 	Password string `yaml:"password"`
+	Database string `yaml:"database"`
+	SSLMode  string `yaml:"ssl_mode"`
+}
+
+// ConnString returns the postgres:// connection URL. The username and password
+// are escaped, so they may contain any character. An empty port means 5432.
+func (c PostgresConfig) ConnString() string {
+	u := url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword(c.Username, c.Password),
+		Host:   net.JoinHostPort(c.Host, cmp.Or(c.Port, "5432")),
+		Path:   "/" + c.Database,
+	}
+	if c.SSLMode != "" {
+		u.RawQuery = url.Values{"sslmode": {c.SSLMode}}.Encode()
+	}
+	return u.String()
+}
+
+// validateDatabaseConfig reports the first required database field that is
+// missing.
+func (c *Config) validateDatabaseConfig() error {
+	required := []struct{ name, value string }{
+		{"postgres.host", c.Postgres.Host},
+		{"postgres.username", c.Postgres.Username},
+		{"postgres.database", c.Postgres.Database},
+	}
+	for _, f := range required {
+		if f.value == "" {
+			return fmt.Errorf("config: %s is required", f.name)
+		}
+	}
+	return nil
 }
 
 type TopggConfig struct {
@@ -54,6 +91,9 @@ func ReadConfig() (*Config, error) {
 
 	err = yaml.Unmarshal(fileData, &config)
 	if err != nil {
+		return nil, err
+	}
+	if err := config.validateDatabaseConfig(); err != nil {
 		return nil, err
 	}
 
