@@ -1,0 +1,25 @@
+package embed
+
+import "cubecrafter/app/adapter/discord"
+
+// Help is the /help embed, with the text of the Python bot's.
+func Help() discord.EmbedRequest {
+	return discord.EmbedRequest{
+		Title:       "Cube Crafter Help",
+		Description: "Available commands for tracking and improving your solves:",
+		Color:       ColorBlue,
+		Fields: []discord.EmbedFieldRequest{
+			{Name: "/scramble", Value: "Generate a scramble for various puzzles"},
+			{Name: "/sessions", Value: "Generate multiple scrambles of the same puzzles"},
+			{Name: "/stopwatch", Value: "Interactive timer to record your solves"},
+			{Name: "/time", Value: "View your recent times and WCA averages"},
+			{Name: "/adjust_time", Value: "Add 2 seconds penalty or flag as DNF"},
+			{Name: "/delete_time", Value: "Remove an incorrect time record"},
+			{Name: "/personal_bests", Value: "View your personal bests for the specified puzzle"},
+			{Name: "/oll / /pll", Value: "Reference library for CFOP algorithms"},
+			{Name: "/daily", Value: "Start your daily section with timer"},
+			{Name: "/leaderboard", Value: "Get your server daily leaderboard"},
+			{Name: "/reminder set / disable / show", Value: "Opt in to a daily reminder DM at your chosen time + timezone"},
+		},
+	}
+}

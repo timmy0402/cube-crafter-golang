@@ -50,3 +50,81 @@ func TestServiceGatewayBotErrorStatus(t *testing.T) {
 		t.Fatalf("GatewayBot = %v, want a 401 error naming /gateway/bot", err)
 	}
 }
+
+func TestServiceRespondInteraction(t *testing.T) {
+	srv, last := recordingServer(t, http.StatusNoContent)
+	reply := InteractionCallbackRequest{Type: CallbackChannelMessage, Data: &MessageRequest{Content: "hi"}}
+
+	if err := NewService(testClient(t, srv, "t")).RespondInteraction(t.Context(), 5, "tok", reply); err != nil {
+		t.Fatalf("RespondInteraction = %v, want nil", err)
+	}
+	if got := last(); got.path != "/api/v10/interactions/5/tok/callback" {
+		t.Fatalf("path = %q, want the callback of interaction 5", got.path)
+	}
+}
+
+func TestServiceRespondInteractionErrorHidesToken(t *testing.T) {
+	const token = "secret-interaction-token"
+	t.Run("error status", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, `{"message": "Invalid Form Body", "code": 50035}`, http.StatusBadRequest)
+		}))
+		defer srv.Close()
+
+		err := NewService(testClient(t, srv, "t")).RespondInteraction(t.Context(), 5, token, InteractionCallbackRequest{Type: CallbackChannelMessage})
+		if err == nil || !strings.Contains(err.Error(), "400") || !strings.Contains(err.Error(), "Invalid Form Body") {
+			t.Fatalf("RespondInteraction = %v, want a 400 error with Discord's message", err)
+		}
+		if strings.Contains(err.Error(), token) {
+			t.Fatalf("RespondInteraction = %v, want the token left out", err)
+		}
+	})
+	t.Run("transport error", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+		c := testClient(t, srv, "t")
+		srv.Close() // every request now fails to connect
+
+		err := NewService(c).RespondInteraction(t.Context(), 5, token, InteractionCallbackRequest{Type: CallbackChannelMessage})
+		if err == nil {
+			t.Fatal("RespondInteraction = nil, want a connection error")
+		}
+		if strings.Contains(err.Error(), token) {
+			t.Fatalf("RespondInteraction = %v, want the token left out", err)
+		}
+	})
+}
+
+func TestServiceRegisterCommands(t *testing.T) {
+	cmds := []ApplicationCommandRequest{{Name: "help", Description: "d", Type: CommandChatInput}}
+	tests := []struct {
+		name     string
+		guildID  int64
+		wantPath string
+	}{
+		{"global when guild is 0", 0, "/api/v10/applications/1/commands"},
+		{"guild", 2, "/api/v10/applications/1/guilds/2/commands"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, last := recordingServer(t, http.StatusOK)
+			if err := NewService(testClient(t, srv, "t")).RegisterCommands(t.Context(), 1, tt.guildID, cmds); err != nil {
+				t.Fatalf("RegisterCommands = %v, want nil", err)
+			}
+			if got := last(); got.method != http.MethodPut || got.path != tt.wantPath {
+				t.Fatalf("request = %s %s, want PUT %s", got.method, got.path, tt.wantPath)
+			}
+		})
+	}
+}
+
+func TestServiceRegisterCommandsErrorStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"message": "Invalid Form Body", "code": 50035}`, http.StatusBadRequest)
+	}))
+	defer srv.Close()
+
+	err := NewService(testClient(t, srv, "t")).RegisterCommands(t.Context(), 1, 2, nil)
+	if err == nil || !strings.Contains(err.Error(), "400") || !strings.Contains(err.Error(), "/guilds/{guild}/commands") {
+		t.Fatalf("RegisterCommands = %v, want a 400 error naming the guild route", err)
+	}
+}

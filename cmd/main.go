@@ -13,6 +13,8 @@ import (
 	"cubecrafter/app/adapter/discord"
 	"cubecrafter/app/adapter/discord/gateway"
 	"cubecrafter/app/adapter/postgres"
+	"cubecrafter/app/endpoints"
+	"cubecrafter/app/endpoints/command"
 	platformconfig "cubecrafter/app/platform/config"
 )
 
@@ -31,6 +33,14 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
+	appID, err := cfg.Discord.AppID()
+	if err != nil {
+		return err
+	}
+	devGuildID, err := cfg.Discord.DevGuild()
+	if err != nil {
+		return err
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -48,11 +58,28 @@ func run(logger *slog.Logger) error {
 	logger.Info("postgres pool ready",
 		"host", cfg.Postgres.Host, "database", cfg.Postgres.Database, "conns", pool.Stat().TotalConns())
 	db := postgres.NewClient(pool)
-	// TODO: Remove when the router exists
-	_ = db
 
 	rest := discord.NewClient(&http.Client{Timeout: 15 * time.Second}, cfg.Discord.Token)
 	discordService := discord.NewService(rest)
+
+	// Commands are registered on every start.
+	// A dev guild gets them at once; without one they are registered globally.
+	commands := command.All(command.Deps{AppID: appID})
+	if err := discordService.RegisterCommands(ctx, appID, devGuildID, command.Definitions(commands)); err != nil {
+		return fmt.Errorf("register commands: %w", err)
+	}
+	if devGuildID != 0 {
+		logger.Info("commands registered", "scope", "guild", "guild", devGuildID, "count", len(commands))
+	} else {
+		logger.Info("commands registered", "scope", "global", "count", len(commands))
+	}
+
+	router := endpoints.NewRouter(discordService, logger)
+	router.Use(endpoints.LogCommands(db, logger))
+	for _, c := range commands {
+		router.Command(c.Definition.Name, c.Handler)
+	}
+
 	options := gateway.Options{
 		Token:   cfg.Discord.Token,
 		Intents: gateway.IntentGuilds,
@@ -62,14 +89,7 @@ func run(logger *slog.Logger) error {
 			Status:     gateway.StatusOnline,
 			Activities: []gateway.ActivityRequest{{Name: "/scramble", Type: gateway.ActivityPlaying}},
 		},
-		// Placeholder until the router (app/endpoints) exists.
-		Handler: func(ctx context.Context, ev gateway.Event) {
-			level := slog.LevelDebug
-			if ev.Type == "INTERACTION_CREATE" {
-				level = slog.LevelInfo
-			}
-			logger.Log(ctx, level, "gateway event", "type", ev.Type, "shard", ev.Shard, "seq", ev.Seq)
-		},
+		Handler: router.HandleEvent,
 	}
 	gw := gateway.NewManager(options)
 	return gw.Run(ctx)

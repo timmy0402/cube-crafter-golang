@@ -20,7 +20,8 @@ Reference: <https://docs.discord.com/developers/events/gateway>
 REST support is in the parent package `app/adapter/discord`:
 
 - `apiclient.go`: `Client` only makes API calls and returns the raw `*http.Response`, for example `GetGatewayBot(ctx)`. `Do` adds the `Authorization: Bot …` and `User-Agent: DiscordBot (…)` headers. There is no up-front rate limiter: `X-RateLimit-*` headers are ignored. A 429 waits `retry_after` from the body, or the `Retry-After` header if the body has none (Cloudflare), then the request is sent again, up to 3 times, after which the 429 response is returned. The wait is per request: a global 429 does not hold back other requests.
-- `service.go`: `Service` wraps `Client`. It checks the status with `checkStatus`, decodes the body and converts it to bot types. `Service.GatewayBot` implements `gateway.BotInfoSource`.
+- `service.go`: `Service` wraps `Client`. It checks the status with `checkStatus`, decodes the body and converts it to bot types. `Service.GatewayBot` implements `gateway.BotInfoSource`. `RespondInteraction` (the interaction callback, implements `endpoints.Responder`) and `RegisterCommands` (bulk overwrite, guild or global) serve the router. Errors name the route with placeholders, so an interaction token never reaches a log.
+- `interaction.go`, `message.go`, `command.go`: `DecodeInteraction` turns an `INTERACTION_CREATE` event's `Data` into an `Interaction`; the `…Request` types are the callback body, embeds and command definitions.
 
 Dependencies only point toward `gateway`. `discord` imports `gateway` for `BotInfo`, and `gateway` never imports `discord`.
 
@@ -31,7 +32,7 @@ gw := gateway.NewManager(gateway.Options{
     Token:    cfg.Discord.Token,
     Intents:  gateway.IntentGuilds,
     Info:     discord.NewService(discord.NewClient(httpClient, token)), // GET /gateway/bot
-    Handler:  func(ctx context.Context, ev gateway.Event) { /* route ev */ },
+    Handler:  router.HandleEvent, // endpoints.Router: answers INTERACTION_CREATE, ignores the rest
     Logger:   logger,
     Presence: &gateway.PresenceRequest{Status: gateway.StatusOnline, Activities: []gateway.ActivityRequest{{Name: "/scramble"}}},
     // ShardCount: 0 uses Discord's recommended count
@@ -159,7 +160,6 @@ Requires `config.yaml` with a test bot token.
 
 ## Not built yet
 
-- The router (`app/endpoints`). `cmd/main.go` passes a placeholder handler that only logs events.
 - The status-rotation job (op 3 every 15 min through `UpdatePresence`), and starting jobs only after `Ready()`.
 - Transport compression (`zlib-stream` / `zstd-stream`) and ETF encoding. Neither is planned.
 - Heartbeat latency reporting.

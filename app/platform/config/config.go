@@ -2,11 +2,13 @@ package config
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -21,6 +23,33 @@ type Config struct {
 type DiscordConfig struct {
 	Token         string `yaml:"token"`
 	ApplicationID string `yaml:"application_id"`
+	// DevGuildID is the test server to register commands in. Empty registers
+	// them globally, which production does.
+	DevGuildID string `yaml:"dev_guild_id"`
+}
+
+// AppID returns application_id, which the bot needs and cmd/migrate doesn't.
+func (c DiscordConfig) AppID() (int64, error) {
+	if c.ApplicationID == "" {
+		return 0, errors.New("config: discord.application_id is required")
+	}
+	return parseSnowflake("discord.application_id", c.ApplicationID)
+}
+
+// DevGuild returns dev_guild_id, or 0 if it is not set.
+func (c DiscordConfig) DevGuild() (int64, error) {
+	if c.DevGuildID == "" {
+		return 0, nil
+	}
+	return parseSnowflake("discord.dev_guild_id", c.DevGuildID)
+}
+
+func parseSnowflake(field, value string) (int64, error) {
+	id, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || id <= 0 {
+		return 0, fmt.Errorf("config: %s %q is not a Discord ID", field, value)
+	}
+	return id, nil
 }
 
 type PostgresConfig struct {

@@ -48,6 +48,41 @@ func TestPostgresConnString(t *testing.T) {
 	}
 }
 
+func TestDiscordIDs(t *testing.T) {
+	tests := []struct {
+		name      string
+		cfg       DiscordConfig
+		wantApp   int64
+		wantGuild int64
+		appErr    bool
+		guildErr  bool
+	}{
+		{"both set", DiscordConfig{ApplicationID: "1197268536918278236", DevGuildID: "123"}, 1197268536918278236, 123, false, false},
+		{"no dev guild means global", DiscordConfig{ApplicationID: "1"}, 1, 0, false, false},
+		{"application_id missing", DiscordConfig{}, 0, 0, true, false},
+		{"application_id not a number", DiscordConfig{ApplicationID: "abc", DevGuildID: "12x"}, 0, 0, true, true},
+		{"negative ids", DiscordConfig{ApplicationID: "-1", DevGuildID: "-2"}, 0, 0, true, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app, err := tt.cfg.AppID()
+			if (err != nil) != tt.appErr || app != tt.wantApp {
+				t.Errorf("AppID() = %d, %v; want %d, error %t", app, err, tt.wantApp, tt.appErr)
+			}
+			if err != nil && !strings.Contains(err.Error(), "discord.application_id") {
+				t.Errorf("AppID() error %q doesn't name the key", err)
+			}
+			guild, err := tt.cfg.DevGuild()
+			if (err != nil) != tt.guildErr || guild != tt.wantGuild {
+				t.Errorf("DevGuild() = %d, %v; want %d, error %t", guild, err, tt.wantGuild, tt.guildErr)
+			}
+			if err != nil && !strings.Contains(err.Error(), "discord.dev_guild_id") {
+				t.Errorf("DevGuild() error %q doesn't name the key", err)
+			}
+		})
+	}
+}
+
 func TestValidateDatabaseConfig(t *testing.T) {
 	valid := Config{Postgres: PostgresConfig{Host: "localhost", Username: "bot", Database: "cubecrafter"}}
 	if err := valid.validateDatabaseConfig(); err != nil {

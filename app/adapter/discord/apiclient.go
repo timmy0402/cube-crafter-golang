@@ -1,12 +1,14 @@
 package discord
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json/v2"
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -134,4 +136,54 @@ func (c *Client) GetGatewayBot(ctx context.Context) (*http.Response, error) {
 		return nil, err
 	}
 	return c.Do(req)
+}
+
+// CreateInteractionResponse answers an interaction:
+// POST /interactions/{id}/{token}/callback. Discord returns 204.
+func (c *Client) CreateInteractionResponse(ctx context.Context, interactionID int64, token string, body InteractionCallbackRequest) (*http.Response, error) {
+	u := apiURL + "/interactions/" + strconv.FormatInt(interactionID, 10) + "/" + url.PathEscape(token) + "/callback"
+	req, err := newJSONRequest(ctx, http.MethodPost, u, body)
+	if err != nil {
+		return nil, err
+	}
+	return c.Do(req)
+}
+
+// BulkOverwriteGlobalCommands replaces every global command of the
+// application: PUT /applications/{app}/commands. Discord returns 200 with the
+// commands.
+func (c *Client) BulkOverwriteGlobalCommands(ctx context.Context, appID int64, cmds []ApplicationCommandRequest) (*http.Response, error) {
+	u := apiURL + "/applications/" + strconv.FormatInt(appID, 10) + "/commands"
+	req, err := newJSONRequest(ctx, http.MethodPut, u, cmds)
+	if err != nil {
+		return nil, err
+	}
+	return c.Do(req)
+}
+
+// BulkOverwriteGuildCommands replaces every command the application has in one
+// guild: PUT /applications/{app}/guilds/{guild}/commands. Discord returns 200
+// with the commands.
+func (c *Client) BulkOverwriteGuildCommands(ctx context.Context, appID, guildID int64, cmds []ApplicationCommandRequest) (*http.Response, error) {
+	u := apiURL + "/applications/" + strconv.FormatInt(appID, 10) + "/guilds/" + strconv.FormatInt(guildID, 10) + "/commands"
+	req, err := newJSONRequest(ctx, http.MethodPut, u, cmds)
+	if err != nil {
+		return nil, err
+	}
+	return c.Do(req)
+}
+
+// newJSONRequest returns a request with body encoded as JSON. The body is an
+// in-memory reader, so Do can send it again after a 429.
+func newJSONRequest(ctx context.Context, method, u string, body any) (*http.Request, error) {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return req, nil
 }

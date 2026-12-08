@@ -3,9 +3,11 @@ package discord
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 
 	"cubecrafter/app/adapter/discord/gateway"
@@ -33,21 +35,30 @@ type gatewayBotResponse struct {
 	} `json:"session_start_limit"`
 }
 
+// Routes name each call in errors. They use placeholders instead of the real
+// path, so an interaction token never reaches a log.
+const (
+	routeGatewayBot          = "GET /gateway/bot"
+	routeInteractionCallback = "POST /interactions/{id}/{token}/callback"
+	routeGlobalCommands      = "PUT /applications/{app}/commands"
+	routeGuildCommands       = "PUT /applications/{app}/guilds/{guild}/commands"
+)
+
 // GatewayBot fetches the gateway URL, the recommended shard count and the
 // session start limit. It satisfies gateway.BotInfoSource.
 func (s *Service) GatewayBot(ctx context.Context) (gateway.BotInfo, error) {
 	resp, err := s.client.GetGatewayBot(ctx)
 	if err != nil {
-		return gateway.BotInfo{}, fmt.Errorf("discord: GET /gateway/bot: %w", err)
+		return gateway.BotInfo{}, requestError(routeGatewayBot, err)
 	}
 	defer resp.Body.Close()
-	if err := checkStatus(resp); err != nil {
+	if err := checkStatus(resp, routeGatewayBot); err != nil {
 		return gateway.BotInfo{}, err
 	}
 
 	var r gatewayBotResponse
 	if err := json.UnmarshalRead(resp.Body, &r); err != nil {
-		return gateway.BotInfo{}, fmt.Errorf("discord: decode GET /gateway/bot: %w", err)
+		return gateway.BotInfo{}, fmt.Errorf("discord: decode %s: %w", routeGatewayBot, err)
 	}
 	return gateway.BotInfo{
 		URL:    r.URL,
@@ -61,12 +72,54 @@ func (s *Service) GatewayBot(ctx context.Context) (gateway.BotInfo, error) {
 	}, nil
 }
 
+// RespondInteraction answers an interaction with r. It satisfies
+// endpoints.Responder.
+func (s *Service) RespondInteraction(ctx context.Context, interactionID int64, token string, r InteractionCallbackRequest) error {
+	resp, err := s.client.CreateInteractionResponse(ctx, interactionID, token, r)
+	if err != nil {
+		return requestError(routeInteractionCallback, err)
+	}
+	defer resp.Body.Close()
+	return checkStatus(resp, routeInteractionCallback)
+}
+
+// RegisterCommands replaces the application's commands with cmds: in one guild,
+// or globally when guildID is 0. A guild's commands update at once.
+func (s *Service) RegisterCommands(ctx context.Context, appID, guildID int64, cmds []ApplicationCommandRequest) error {
+	var (
+		route string
+		resp  *http.Response
+		err   error
+	)
+	if guildID == 0 {
+		route = routeGlobalCommands
+		resp, err = s.client.BulkOverwriteGlobalCommands(ctx, appID, cmds)
+	} else {
+		route = routeGuildCommands
+		resp, err = s.client.BulkOverwriteGuildCommands(ctx, appID, guildID, cmds)
+	}
+	if err != nil {
+		return requestError(route, err)
+	}
+	defer resp.Body.Close()
+	return checkStatus(resp, route)
+}
+
+// requestError wraps an error from sending a request. A *url.Error repeats
+// the full URL, interaction token included, so only its cause is kept.
+func requestError(route string, err error) error {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
+		err = ue.Err
+	}
+	return fmt.Errorf("discord: %s: %w", route, err)
+}
+
 // checkStatus returns an error for a non-2xx response, including the start of
 // its body, which is where Discord explains what went wrong.
-func checkStatus(resp *http.Response) error {
+func checkStatus(resp *http.Response, route string) error {
 	if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
 		return nil
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
-	return fmt.Errorf("discord: %s %s: %s: %s", resp.Request.Method, resp.Request.URL.Path, resp.Status, body)
+	return fmt.Errorf("discord: %s: %s: %s", route, resp.Status, body)
 }

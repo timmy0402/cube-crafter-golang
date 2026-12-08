@@ -1,6 +1,9 @@
 discord:
   token: ""
   application_id: ""
+  # Test server for slash commands (they update at once there). Leave empty to
+  # register globally, which only production should do.
+  dev_guild_id: ""
 postgres:
   host: "localhost"
   port: "5432"
