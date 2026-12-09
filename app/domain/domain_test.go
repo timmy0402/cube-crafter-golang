@@ -89,7 +89,7 @@ func TestImportsOnlyStdlib(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The walk must have reached the packages, or the test proves nothing.
-	for _, pkg := range []string{"puzzle", "solve"} {
+	for _, pkg := range []string{"challenge", "civil", "puzzle", "reminder", "solve", "user"} {
 		if !checked[pkg] {
 			t.Errorf("no files checked in app/domain/%s", pkg)
 		}

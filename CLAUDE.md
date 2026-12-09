@@ -34,7 +34,7 @@ Everything lives under `app/` (not Go's `internal/`). Several folders exist but 
 cmd/main.go              composition root; the only place implementations are wired. Starts the bot, takes no arguments
 cmd/migrate/             separate binary: applies or reverts migrations/ (`up` | `down`)
 cmd/migratedata/         planned: one-shot Azure SQL → PostgreSQL copy
-app/domain/              pure rules, stdlib only: puzzle/ (the 11 puzzles), solve/ (penalties, Attempt, AverageOf, BestsFrom); planned: challenge/, reminder/, user/
+app/domain/              pure rules, stdlib only: puzzle/ (the 11 puzzles), solve/ (penalties, Attempt, AverageOf, BestsFrom), civil/ (Date), challenge/ (DateFor, Rank), reminder/ (ParseSchedule, IsDue), user/
 app/usecase/             planned (not created yet): use cases + ports.go interfaces
 app/endpoints/           inbound: router.go + middleware.go; command/ (one file per command, All), embed/ (every user-visible string); planned: component/, session/
 app/adapter/discord/     REST client (apiclient.go, service.go), interaction and message wire types; gateway/ subpackage for the websocket
@@ -58,10 +58,10 @@ app/platform/            config/, log/, scheduler/, shutdown/
 - **Wire type names:** a struct that the bot sends to Discord ends in `Request` (`identifyRequest`, `PresenceRequest`), and one it receives ends in `Response` (`helloResponse`, `gatewayBotResponse`). This covers REST bodies and gateway payloads, including nested structs and test fakes. The suffix gives the direction only, so a gateway event that answers nothing is still a `Response`. Types the bot converts a body into (`BotInfo`, `Event`) get no suffix. Field names, enum types and constants keep plain names (`Options.Presence`, `ActivityType`).
 - **Postgres adapter** (`app/adapter/postgres`): one `Client` built from a `*pgxpool.Pool` (`NewPool` pings at startup). Each table has a struct with `db` tags in `model.go` and its queries as `Client` methods in its own file (`User` → `user.go`: `GetUser`, `EnsureUser`). Method names include the table, since they share one receiver. Methods return row structs until `app/domain` exists. Transactions use `c.WithTx(ctx, func(tx *Client) error {…})`: `tx` runs every method in the transaction, so no method takes a tx parameter. A nested `WithTx` is a savepoint. Scan with `pgx.CollectOneRow`/`CollectRows` + `pgx.RowToStructByName`, and prefix errors with `postgres:`.
 - **Data conventions:**
-  - Times are `integer` centiseconds (`raw_cs`) with a separate `penalty` text (`Completed` / `+2` / `DNF`); a `+2` is never folded into the stored time. `solve.NewAttempt` truncates a single to the centisecond (WCA 9f1; the Python bot rounded), and `solve.AverageOf` rounds an average half up, at any length: WCA 9f2's whole seconds for 10 minutes and over isn't applied, as in Python. Every list of attempts is newest first (`solve_at DESC, time_id DESC`), for `AverageOf` and `BestsFrom` alike.
+  - Times are `integer` centiseconds (`raw_cs`) with a separate `penalty` text (`Completed` / `+2` / `DNF`); a `+2` is never folded into the stored time. `solve.NewAttempt` truncates a single to the centisecond (WCA 9f1; the Python bot rounded). **Always build an `Attempt` with `NewAttempt`**, the timer's Stop included: `Raw` is exported, so a struct literal skips the truncation and the timer would show 12.35 where the database stores 12.34. `solve.AverageOf` rounds an average half up, at any length: WCA 9f2's whole seconds for 10 minutes and over isn't applied, as in Python. Every list of attempts is newest first (`solve_at DESC, time_id DESC`), for `AverageOf` and `BestsFrom` alike.
   - Personal bests are always recomputed from full history.
   - Snowflakes are `int64`/`bigint`, parsed from JSON strings.
-  - Use `date`/`timestamptz` in UTC, and snake_case table names.
+  - Use `date`/`timestamptz` in UTC, and snake_case table names. One exception: `daily_reminders.last_sent_date` holds the user's *local* date (`reminder.Schedule.LocalDate`), because a reminder fires once per local day. Storing the UTC date there makes an evening reminder west of UTC fire only every other day.
   - Solve-path writes run in one transaction.
 
 ## Testing

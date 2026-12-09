@@ -1,6 +1,6 @@
 # Domain rules (`app/domain`)
 
-`app/domain` holds the bot's rules as plain Go types and functions, with no database, Discord or network behind them. The use cases (phase 2) and the adapters convert to and from these types. Built so far: `puzzle` and `solve`. Planned: `challenge`, `reminder` and `user` (Build Plan section 3).
+`app/domain` holds the bot's rules as plain Go types and functions, with no database, Discord or network behind them. The use cases (phase 2) and the adapters convert to and from these types. All five packages from Build Plan section 3 are built: `puzzle`, `solve`, `challenge`, `reminder` and `user`. There is also `civil`, for calendar dates.
 
 Fixed choices:
 - Domain code imports only the stdlib and other domain packages. A test enforces this.
@@ -31,6 +31,10 @@ Reference behaviour, in the Python bot at `..\cube-crafter`:
 | `app/domain/solve/penalty.go` | `Penalty`, its three constants, `String`, `ParsePenalty`, `ErrUnknownPenalty`. |
 | `app/domain/solve/average.go` | `Mean`, `AverageOf`, `roundedMean`. |
 | `app/domain/solve/bests.go` | `PersonalBests`, `BestsFrom`, `bestAverage`. |
+| `app/domain/civil/civil.go` | `Date`, `DateOf`, `String`, `IsZero`, `Compare`, `Before`. Package doc. |
+| `app/domain/challenge/challenge.go` | `Puzzle` (3x3), `DateFor`, `Daily`, `Entry`, `Standing`, `Rank`, `ErrAlreadyEntered`. Package doc. |
+| `app/domain/reminder/reminder.go` | `Schedule`, `ParseSchedule`, `Time`, `Timezone`, `Equal`, `LocalDate`, `IsDue`, `Reminder`, `ErrInvalidTime`, `ErrInvalidTimezone`. Package doc. |
+| `app/domain/user/user.go` | `User`. Package doc. No logic, so no test file. |
 
 ## The import rule
 
@@ -39,7 +43,7 @@ Reference behaviour, in the Python bot at `..\cube-crafter`:
 - **Allowed:** `cubecrafter/app/domain` and everything under it, and stdlib paths, meaning paths with no dot in their first element.
 - **Refused:** anything else under the module, the bare module path, every third-party path, and `"C"` (cgo).
 - **Checked first:** the module path `cubecrafter`. It has no dot, so the stdlib rule alone would let `cubecrafter/app/adapter/postgres` through.
-- **No vacuous pass:** the test also fails if it checked no files in `puzzle` or `solve`.
+- **No vacuous pass:** the test also fails if it checked no files in one of `challenge`, `civil`, `puzzle`, `reminder`, `solve` or `user`.
 
 A new domain package needs no change: the walk finds it. Test files aren't checked, but they are expected to stay stdlib-only too.
 
@@ -73,6 +77,7 @@ Every time is a `time.Duration` holding a whole number of centiseconds.
 - **Storing:** the columns hold `int(d / solve.Centisecond)`.
 - **Reading:** `time.Duration(cs) * solve.Centisecond`.
 - **`NewAttempt(raw, penalty)`** truncates `raw` to the centisecond, as WCA regulation 9f1 truncates a single under 10 minutes. Longer times keep their centiseconds too. Regulation 9f2 truncates them to whole seconds, but the Python bot never applied that rule, so the Go bot doesn't either. It returns `ErrNegativeTime` for a negative time (the column has `CHECK raw_cs >= 0`) and `ErrUnknownPenalty` for an invalid penalty.
+- **Always build an `Attempt` with `NewAttempt`**, the timer's Stop included. `Raw` is an exported field, so a struct literal such as `Attempt{Raw: time.Since(start)}` compiles but skips the truncation. The extra precision then flows through `Effective`, `AverageOf` and `BestsFrom`. The user would see 12.35 on the timer (`%.2f` rounds), while the database stores 1234 (integer division truncates) and `/time` later shows 12.34. Struct literals are fine in tests and for values already in whole centiseconds. Decided on 2026-12-08: keep the field exported and rely on this rule, rather than unexporting `Raw` and adding a `Raw()` method.
 - **Rounding vs truncation:** the Python timer *rounded* (`round(end - start, 2)`), so a new Go time can be 0.01 s below what Python would have stored. Copied data is read as stored, so it isn't affected.
 
 ### Penalty and Attempt
@@ -127,12 +132,81 @@ Examples:
 
 Example: history 10, 9, 11, 12, 13 (in either order). The single is 9. The only Ao5 window drops 9 and 13, giving 11. There are fewer than 12 solves, so Ao12 is nil.
 
+## `civil`
+
+`Date{Year, Month, Day}` is a calendar date with no time of day and no zone: what a PostgreSQL `date` column holds. The stdlib has no such type. The Build Plan's signatures used Google's `cloud.google.com/go/civil`, which the import rule forbids, so this package provides the same name.
+
+- **`DateOf(t)`** takes the date in `t`'s own location. Use `DateOf(t.UTC())` for the UTC date and `DateOf(t.In(loc))` for a local date.
+- **The zero `Date`** comes before every real date, so it can mean "never", as in a reminder's `LastSent` before its first send.
+- **Comparing:** `Compare` and `Before`. `==` works, because the fields are comparable.
+- **Why not a `time.Time` at midnight?** Two midnights in different zones are different instants, and `==` on `time.Time` also compares the location. A date has neither problem.
+
+## `challenge`
+
+- **`Puzzle`** is `puzzle.Cube3`: every daily is a 3x3. The generator always asks the Scrambler for `THREE`.
+- **`DateFor(t)`** is the UTC date at `t`, the only definition of "today" for the daily challenge. 23:30 on Dec 8 in New York is already the Dec 9 challenge, and 08:00 on Dec 9 in Tokyo is still Dec 8's.
+- **`Daily{Date, Puzzle, Scramble, Image}`** is one day's challenge. The Build Plan called it `DailyChallenge`; that would read `challenge.DailyChallenge`.
+- **`Entry{UserID, Date, Attempt}`**: one per user per UTC day. The unique key `daily_solves (user_id, solve_date)` enforces it. `ErrAlreadyEntered` is what the use case returns, and what the adapter maps a unique violation to. **`Entry.Attempt.ID` stays 0.** `daily_solves` has no `time_id`, and its `solve_id` is another table's id. Put there, it would let `/adjust_time` or `/delete_time` act on an unrelated solve. **An entry never changes after it's recorded.** `/adjust_time` and `/delete_time` edit only `solve_times`, so the leaderboard shows the daily attempt as it was confirmed. Build Plan 14.12, decided 2026-12-08: keep it.
+- **`Rank(standings)`** sorts a leaderboard. Finished attempts come first, by `Effective` time, so a +2 counts. DNFs follow, by their stopped time. Ties keep their order. This is the order of the old `ORDER BY` (status class, then `SolveTime`), whose `SolveTime` already included the +2. The ranking lives here rather than in SQL, so it is tested, and the `Leaderboard` query can return rows in any order.
+
+## `reminder`
+
+**`ParseSchedule(hhmm, tz)`** is the one validator for both reminder modals, and for rows read back from the database.
+
+| Step | Rule |
+|---|---|
+| Spaces | Trimmed from both inputs. |
+| Time | Must match `^([01][0-9]|2[0-3]):[0-5][0-9]$`, the same pattern as the `reminder_time` CHECK. So `09:00` passes, and `9:00`, `24:00` and `0900` fail. Checked first. Failure: `ErrInvalidTime`. |
+| Zone | Loaded with `time.LoadLocation`. `""` and `"Local"` are rejected first, because `LoadLocation` would take them as UTC and as the server's own zone. Failure: `ErrInvalidTimezone`. |
+
+`Schedule`'s fields are unexported, unlike `Attempt.Raw`. Its validity is the whole point, and callers only need the stored strings, from `Time()` (`"09:00"`) and `Timezone()` (`"America/New_York"`).
+
+The zero `Schedule` is never due. Its `Time()` and `Timezone()` are both empty, so saving one by mistake fails the `reminder_time` CHECK rather than storing midnight in no zone.
+
+**Compare schedules with `Equal`, never `==`.** `time.LoadLocation` returns a new `*time.Location` on every call (only `UTC` is shared), so `==` is false for two identical New York schedules. `reflect.DeepEqual` is no safer, because it compares the location's internal cache too. In phase 2's repository tests, compare a `Reminder` field by field, using `Schedule.Equal`.
+
+**`IsDue(now, lastSent)`** is the whole per-minute decision. `lastSent` is the user's local date the reminder last fired, or the zero `Date` if never.
+
+| Situation | Due? |
+|---|---|
+| Before the time, in the user's zone | no |
+| At or after the time, not sent today | yes. A late check after a restart still fires that day. |
+| `lastSent` is the local today | no |
+| `lastSent` is after the local today | no. The old code only checked equality; the two agree unless the data is odd. |
+| A DST jump skips the time (02:30 on a spring-forward night) | fires at the first check after the jump (03:00) |
+| A DST fall-back repeats the time | the first one fires; the repeat finds `lastSent` already set to today |
+| Zero `Schedule` | no |
+
+**`LocalDate(now)`** is what to store in `last_sent_date` after a reminder fires: the user's local date, not the UTC date.
+
+Worked example: a reminder at 23:59 in `America/Los_Angeles`, checked at 07:59 UTC on Dec 9.
+1. It's 23:59 on Dec 8 in Los Angeles.
+2. If `lastSent` is Dec 7 or earlier, it's due.
+3. `LocalDate` returns Dec 8, although the UTC date is already Dec 9.
+
+**`Reminder{ID, UserID, Schedule, Active, LastSent}`** is one user's reminder.
+
+- **Zone database:** the tests import `time/tzdata`, so DST rules don't depend on the machine. The production binary needs `import _ "time/tzdata"` in `cmd/main.go` before reminders ship (Build Plan 9): the distroless image has no zoneinfo.
+- **Bad stored zone:** a stored zone that no longer loads fails `ParseSchedule`. The dispatcher should skip that row and log it.
+- **`last_sent_date` is a local date**, the one exception to "dates are UTC" in `CLAUDE.md`. Store `Schedule.LocalDate(now)` after sending. Storing the UTC date breaks the once-a-day rule: a reminder at 17:00 in Los Angeles fires at 01:00 UTC the next day, so the UTC date would mark *tomorrow* as sent, and the reminder would fire only every other day.
+- **Changing a reminder clears `last_sent_date`.** `UpsertDailyReminder` sets it to NULL, and `is_active` to true, on every insert or update, as the old upsert did. Otherwise a reminder moved to a later time won't fire again until tomorrow. A time zone change can skip a whole day: a Tokyo user who already got the Dec 8 reminder and switches to Los Angeles would be blocked on LA's Dec 7 *and* Dec 8.
+
+## `user`
+
+`User{ID, DiscordID, Name}` has no logic. It's the one home for the link between a Discord account and its rows, and `EnsureUser` will return it in phase 2. `join_date` isn't carried, because no feature reads it.
+
 ## Using it from the adapters (phase 2)
 
 - **Penalty column:** `a.Penalty.String()` to write, `solve.ParsePenalty` to read.
 - **`puzzle_type`:** `p.Key()` to write, `puzzle.Parse` to read.
 - **History queries:** both `RecentSolveTimes` and `AllSolveTimes` return newest first (`solve_at DESC, time_id DESC`), the order every `solve` function expects.
 - **Time columns:** `int(a.Raw / solve.Centisecond)` to write. To read, build the attempt from the row's `time.Duration(cs) * solve.Centisecond` and its penalty, then set `ID` and `At`.
+- **Date columns:** pgx scans a `date` into a `time.Time` at UTC midnight, so read it with `civil.DateOf(t)`. To write, pass `time.Date(d.Year, d.Month, d.Day, 0, 0, 0, 0, time.UTC)`.
+- **Nullable date (`last_sent_date`):** `model.go` holds it as `*time.Time`.
+  - **Reading:** a nil pointer reads as `civil.Date{}` ("never sent"). Never dereference it unchecked: every new reminder has NULL there.
+  - **Writing:** a date where `IsZero()` is true goes in as NULL, a nil pointer. Don't convert it with the recipe above: `time.Date(0, 0, 0, …)` normalizes to `-0001-11-30`, a real date in 2 BC, which PostgreSQL would store instead of NULL.
+- **Reminder columns:** read with `reminder.ParseSchedule(row.ReminderTime, row.Timezone)`; write `s.Time()` and `s.Timezone()`.
+- **`daily_solves` unique violation:** return `challenge.ErrAlreadyEntered`.
 - **Duplicates:** `postgres/model.go` still has its own `PenaltyCompleted`/`PenaltyPlus2`/`PenaltyDNF` strings. Remove them when the rows convert to domain types.
 
 ## Tests
@@ -152,15 +226,22 @@ No database, no network, no `TEST_DATABASE_URL`.
 | `solve/average_test.go` | Every `test_wca_avg.py` case; `n < 3`; a +2 counting as `Raw + 2`; rounding at a third, two thirds and exactly half a centisecond; input never modified. |
 | `solve/bests_test.go` | The three `recalculate_user_pbs` cases; empty history; under 5 solves; +2 singles; a DNF window skipped; the best window not the latest; 12 solves; a DNF Ao12. Every case also runs on the reversed history, which pins down that the order doesn't matter. |
 | `solve/mock_test.go` | Helpers only: `secs` (seconds to whole centiseconds without float error), `done`, `plus2At`, `dnf`, `times`, `show`. |
+| `civil/civil_test.go` | `DateOf` in UTC and in New York; `String` padding; `Compare`/`Before` by year, then month, then day; zero before every date; `IsZero`. |
+| `challenge/challenge_test.go` | `DateFor` on both sides of UTC midnight, west and east of UTC; `Puzzle` is 3x3; `Rank`: effective time with a +2, DNFs last by stopped time, stable ties, a nil slice. |
+| `reminder/reminder_test.go` | `ParseSchedule`: boundaries, spaces, every bad time shape, unknown, empty, `Local` and path-like zones, the time checked first. `IsDue`: before, at and after the time; a late check; sent today; sent after today; 23:59 west of UTC; a new local day east of UTC; a DST skip; the zero schedule. `TestIsDueFallBack` walks through the repeated hour on 2026-11-01. `LocalDate`; the zero schedule's empty `Time`. `TestEqual`: schedules loaded twice, a different minute or zone, zero against zero, zero against midnight UTC. |
+
+Test files that load zones import `time/tzdata`.
 
 ## Adding a domain package
 
 1. Create `app/domain/<name>/` that imports only the stdlib and other domain packages. Put the package doc in its main file.
 2. Write table-driven tests in `<file>_test.go`, with shared helpers in `mock_test.go`. No fakes should be needed.
-3. Nothing to register: the import guard finds the new package itself.
+3. The import guard finds the new package itself. Add its name to the list at the end of `TestImportsOnlyStdlib`, so the test also fails if the walk ever misses it.
 
 ## Not built yet
 
-- `challenge` (`DateFor`, one entry per UTC day), `reminder` (`Schedule`, `IsDue`, with a DST test), `user`.
+- The preset time zone list for the reminder select menu (24 zones plus "Other"). It's UI data, so it comes with phase 5 in `app/endpoints`.
+- Which day's entry the reminder dispatcher checks before sending: the user's local date, as before, or the UTC challenge date. Build Plan 14.11.
+- A cache of loaded time zones, if `LoadLocation` for every active reminder every minute ever shows up in a profile.
 - New-PB flags for the solve embed: compare `PersonalBests` before and after a write. This comes with `RecordSolve`.
 - Formatting a time for display (`12.34s`, `DNF`). It belongs with the embeds when the solve commands are built.
