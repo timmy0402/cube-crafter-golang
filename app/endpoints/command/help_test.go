@@ -13,7 +13,7 @@ func TestHelp(t *testing.T) {
 		t.Errorf("embed = %q color %#x, want \"Cube Crafter Help\" in blue", e.Title, e.Color)
 	}
 	if len(e.Fields) != 11 {
-		t.Fatalf("embed has %d fields, want the Python bot's 11", len(e.Fields))
+		t.Fatalf("embed has %d fields, want 11", len(e.Fields))
 	}
 	for _, f := range e.Fields {
 		if f.Name == "" || f.Value == "" {

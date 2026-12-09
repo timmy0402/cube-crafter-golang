@@ -2,8 +2,7 @@
 // text of error replies.
 package embed
 
-// Embed colors, the values of discord.py's Color.blue() and Color.green() that
-// the Python bot used.
+// Embed colors, as 0xRRGGBB.
 const (
 	ColorBlue  = 0x3498db
 	ColorGreen = 0x2ecc71

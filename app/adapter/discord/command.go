@@ -25,7 +25,7 @@ const (
 )
 
 // ApplicationCommandRequest is one command in a bulk overwrite. Contexts and
-// integration types are left to Discord's defaults, as the Python bot does.
+// integration types are left out, so Discord's defaults apply.
 type ApplicationCommandRequest struct {
 	Name        string                 `json:"name"`        // 1-32 characters, lowercase
 	Description string                 `json:"description"` // 1-100 characters

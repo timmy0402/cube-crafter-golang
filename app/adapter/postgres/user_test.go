@@ -47,8 +47,8 @@ func TestEnsureUserUpdatesName(t *testing.T) {
 	}
 }
 
-// TestEnsureUserConcurrent is the race the Python bot lost: many first-time
-// commands from one user at once must create exactly one row.
+// TestEnsureUserConcurrent is the first-time race: many first-time commands
+// from one user at once must create exactly one row.
 func TestEnsureUserConcurrent(t *testing.T) {
 	c := newTestClient(t)
 

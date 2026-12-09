@@ -7,8 +7,8 @@ import (
 
 // LogCommand records one use of a slash command in command_log and adds one to
 // its count for the current UTC month in command_track. Both writes are one
-// statement, so they can't disagree. This replaces the Python bot's
-// trg_IncreaseCommandCount trigger, and writes the month as yyyy-MM.
+// statement, so they can't disagree, and the count needs no trigger. The month
+// is written as yyyy-MM.
 func (c *Client) LogCommand(ctx context.Context, name string) error {
 	query := `
 		WITH logged AS (

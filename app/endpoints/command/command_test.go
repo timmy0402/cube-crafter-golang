@@ -77,7 +77,7 @@ func runEmbedCommand(t *testing.T, c Command) discord.EmbedRequest {
 		t.Fatalf("reply = %+v, want a channel message", reply)
 	}
 	if reply.Data.Flags&discord.MessageFlagEphemeral != 0 {
-		t.Fatal("reply is ephemeral, want it public as in the Python bot")
+		t.Fatal("reply is ephemeral, want it public")
 	}
 	if len(reply.Data.Embeds) != 1 {
 		t.Fatalf("reply has %d embeds, want 1", len(reply.Data.Embeds))

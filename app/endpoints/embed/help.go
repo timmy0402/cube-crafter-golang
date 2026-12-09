@@ -2,7 +2,7 @@ package embed
 
 import "cubecrafter/app/adapter/discord"
 
-// Help is the /help embed, with the text of the Python bot's.
+// Help is the /help embed: one field per command or group of related commands.
 func Help() discord.EmbedRequest {
 	return discord.EmbedRequest{
 		Title:       "Cube Crafter Help",
