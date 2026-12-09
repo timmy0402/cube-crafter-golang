@@ -1,0 +1,107 @@
+// Package puzzle holds the 11 puzzles the bot supports: how each is stored and
+// offered in commands, its Scrambler code, and how many scrambles /sessions
+// gives for it.
+package puzzle
+
+import (
+	"errors"
+	"fmt"
+)
+
+// Puzzle is one of the supported puzzles. The zero value is not a puzzle.
+type Puzzle uint8
+
+// The puzzles, in the order the commands offer them.
+const (
+	Cube2 Puzzle = iota + 1
+	Cube3
+	Cube4
+	Cube5
+	Cube6
+	Cube7
+	Pyraminx
+	Square1
+	Megaminx
+	Skewb
+	Clock
+)
+
+// ErrUnknown is returned by Parse for a key that names no puzzle.
+var ErrUnknown = errors.New("puzzle: unknown puzzle")
+
+type info struct {
+	key          string // stored in puzzle_type, and the command option value
+	name         string // the label shown in command choices
+	scrambleCode string // the Scrambler API's puzzle parameter
+	// sessionsCap is the most scrambles one /sessions gives: bigger cubes have
+	// longer scrambles, so fewer fit in Discord's 2,000-character message.
+	// 0 means /sessions doesn't offer the puzzle.
+	sessionsCap int
+}
+
+// infos is indexed by Puzzle. Index 0, the zero value, has no info.
+var infos = [...]info{
+	Cube2:    {"2x2", "2x2", "TWO", 10},
+	Cube3:    {"3x3", "3x3", "THREE", 10},
+	Cube4:    {"4x4", "4x4", "FOUR", 10},
+	Cube5:    {"5x5", "5x5", "FIVE", 7},
+	Cube6:    {"6x6", "6x6", "SIX", 6},
+	Cube7:    {"7x7", "7x7", "SEVEN", 5},
+	Pyraminx: {"PYRA", "pyraminx", "PYRA", 0},
+	Square1:  {"SQ1", "square1", "SQ1", 0},
+	Megaminx: {"MEGA", "megaminx", "MEGA", 0},
+	Skewb:    {"SKEWB", "skewb", "SKEWB", 0},
+	Clock:    {"CLOCK", "clock", "CLOCK", 0},
+}
+
+// All returns every puzzle, in the order the commands offer them.
+func All() []Puzzle {
+	all := make([]Puzzle, 0, len(infos)-1)
+	for p := Cube2; p <= Clock; p++ {
+		all = append(all, p)
+	}
+	return all
+}
+
+// Parse returns the puzzle whose key is key, such as "3x3" or "PYRA".
+func Parse(key string) (Puzzle, error) {
+	for p := Cube2; p <= Clock; p++ {
+		if infos[p].key == key {
+			return p, nil
+		}
+	}
+	return 0, fmt.Errorf("%w %q", ErrUnknown, key)
+}
+
+func (p Puzzle) info() info {
+	if p < Cube2 || p > Clock {
+		return info{}
+	}
+	return infos[p]
+}
+
+// Key returns the puzzle as it is stored in puzzle_type and sent as a command
+// option value, such as "3x3" or "PYRA". It is empty for an invalid Puzzle.
+func (p Puzzle) Key() string { return p.info().key }
+
+// Name returns the label shown for the puzzle in command choices, such as
+// "pyraminx".
+func (p Puzzle) Name() string { return p.info().name }
+
+// ScrambleCode returns the puzzle's code in the Scrambler API, such as "THREE".
+func (p Puzzle) ScrambleCode() string { return p.info().scrambleCode }
+
+// IsNxN reports whether the puzzle is one of the cubes, 2x2 to 7x7.
+func (p Puzzle) IsNxN() bool { return p >= Cube2 && p <= Cube7 }
+
+// SessionsCap returns the most scrambles one /sessions may give for the
+// puzzle, or 0 if /sessions doesn't offer it.
+func (p Puzzle) SessionsCap() int { return p.info().sessionsCap }
+
+// String returns the puzzle's key, or "Puzzle(n)" for an invalid Puzzle.
+func (p Puzzle) String() string {
+	if k := p.Key(); k != "" {
+		return k
+	}
+	return fmt.Sprintf("Puzzle(%d)", uint8(p))
+}
