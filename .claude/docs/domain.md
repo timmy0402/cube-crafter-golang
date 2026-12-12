@@ -1,6 +1,6 @@
 # Domain rules (`app/domain`)
 
-`app/domain` holds the bot's rules as plain Go types and functions, with no database, Discord or network behind them. The use cases (phase 2) and the adapters convert to and from these types. All five packages from Build Plan section 3 are built: `puzzle`, `solve`, `challenge`, `reminder` and `user`. There is also `civil`, for calendar dates.
+`app/domain` holds the bot's rules as plain Go types and functions, with no database, Discord or network behind them. The adapters convert to and from these types, and the use cases work in them. All five packages from Build Plan section 3 are built: `puzzle`, `solve`, `challenge`, `reminder` and `user`. There is also `civil`, for calendar dates.
 
 Fixed choices:
 - Domain code imports only the stdlib and other domain packages. A test enforces this.
@@ -33,7 +33,7 @@ Reference behaviour, in the Python bot at `..\cube-crafter`:
 | `app/domain/solve/bests.go` | `PersonalBests`, `BestsFrom`, `bestAverage`. |
 | `app/domain/civil/civil.go` | `Date`, `DateOf`, `String`, `IsZero`, `Compare`, `Before`. Package doc. |
 | `app/domain/challenge/challenge.go` | `Puzzle` (3x3), `DateFor`, `Daily`, `Entry`, `Standing`, `Rank`, `ErrAlreadyEntered`. Package doc. |
-| `app/domain/reminder/reminder.go` | `Schedule`, `ParseSchedule`, `Time`, `Timezone`, `Equal`, `LocalDate`, `IsDue`, `Reminder`, `ErrInvalidTime`, `ErrInvalidTimezone`. Package doc. |
+| `app/domain/reminder/reminder.go` | `Schedule`, `ParseSchedule`, `Time`, `Timezone`, `Equal`, `LocalDate`, `IsDue`, `Reminder`, `Active`, `ErrInvalidTime`, `ErrInvalidTimezone`. Package doc. |
 | `app/domain/user/user.go` | `User`. Package doc. No logic, so no test file. |
 
 ## The import rule
@@ -120,7 +120,7 @@ Every time is a `time.Duration` holding a whole number of centiseconds.
 Examples:
 - Ao5 of 9.00, 10.00, 10.00, 10.01, 11.00: 30.01 / 3 = 10.0033, giving **10.00**.
 - Ao5 of 9.00, 10.00, 10.01, 10.01, 11.00: 30.02 / 3 = 10.0067, giving **10.01**.
-- Ao12 whose middle ten sum to 100.05: 10.005, giving **10.01**. Python's float could have landed on either side of the half, so the phase 2 parity check may see 0.01 s differences here.
+- Ao12 whose middle ten sum to 100.05: 10.005, giving **10.01**. Python's float could have landed on either side of the half, so `go run ./cmd/migratedata parity` may see 0.01 s differences here, and marks them as the rounding edge.
 
 ### `BestsFrom(history)`
 
@@ -163,7 +163,7 @@ Example: history 10, 9, 11, 12, 13 (in either order). The single is 9. The only 
 
 The zero `Schedule` is never due. Its `Time()` and `Timezone()` are both empty, so saving one by mistake fails the `reminder_time` CHECK rather than storing midnight in no zone.
 
-**Compare schedules with `Equal`, never `==`.** `time.LoadLocation` returns a new `*time.Location` on every call (only `UTC` is shared), so `==` is false for two identical New York schedules. `reflect.DeepEqual` is no safer, because it compares the location's internal cache too. In phase 2's repository tests, compare a `Reminder` field by field, using `Schedule.Equal`.
+**Compare schedules with `Equal`, never `==`.** `time.LoadLocation` returns a new `*time.Location` on every call (only `UTC` is shared), so `==` is false for two identical New York schedules. `reflect.DeepEqual` is no safer, because it compares the location's internal cache too. In repository tests, compare a `Reminder` field by field, using `Schedule.Equal`.
 
 **`IsDue(now, lastSent)`** is the whole per-minute decision. `lastSent` is the user's local date the reminder last fired, or the zero `Date` if never.
 
@@ -184,7 +184,7 @@ Worked example: a reminder at 23:59 in `America/Los_Angeles`, checked at 07:59 U
 2. If `lastSent` is Dec 7 or earlier, it's due.
 3. `LocalDate` returns Dec 8, although the UTC date is already Dec 9.
 
-**`Reminder{ID, UserID, Schedule, Active, LastSent}`** is one user's reminder.
+**`Reminder{ID, UserID, Schedule, Active, LastSent}`** is one user's reminder. **`Active`** embeds a `Reminder` and adds the `DiscordID` to send it to: what `ActiveDailyReminders` returns to the dispatcher.
 
 - **Zone database:** the tests import `time/tzdata`, so DST rules don't depend on the machine. The production binary needs `import _ "time/tzdata"` in `cmd/main.go` before reminders ship (Build Plan 9): the distroless image has no zoneinfo.
 - **Bad stored zone:** a stored zone that no longer loads fails `ParseSchedule`. The dispatcher should skip that row and log it.
@@ -193,21 +193,11 @@ Worked example: a reminder at 23:59 in `America/Los_Angeles`, checked at 07:59 U
 
 ## `user`
 
-`User{ID, DiscordID, Name}` has no logic. It's the one home for the link between a Discord account and its rows, and `EnsureUser` will return it in phase 2. `join_date` isn't carried, because no feature reads it.
+`User{ID, DiscordID, Name}` has no logic. It's the one home for the link between a Discord account and its rows, and `EnsureUser` returns it. `join_date` isn't carried, because no feature reads it.
 
-## Using it from the adapters (phase 2)
+## Using it from the adapters
 
-- **Penalty column:** `a.Penalty.String()` to write, `solve.ParsePenalty` to read.
-- **`puzzle_type`:** `p.Key()` to write, `puzzle.Parse` to read.
-- **History queries:** both `RecentSolveTimes` and `AllSolveTimes` return newest first (`solve_at DESC, time_id DESC`), the order every `solve` function expects.
-- **Time columns:** `int(a.Raw / solve.Centisecond)` to write. To read, build the attempt from the row's `time.Duration(cs) * solve.Centisecond` and its penalty, then set `ID` and `At`.
-- **Date columns:** pgx scans a `date` into a `time.Time` at UTC midnight, so read it with `civil.DateOf(t)`. To write, pass `time.Date(d.Year, d.Month, d.Day, 0, 0, 0, 0, time.UTC)`.
-- **Nullable date (`last_sent_date`):** `model.go` holds it as `*time.Time`.
-  - **Reading:** a nil pointer reads as `civil.Date{}` ("never sent"). Never dereference it unchecked: every new reminder has NULL there.
-  - **Writing:** a date where `IsZero()` is true goes in as NULL, a nil pointer. Don't convert it with the recipe above: `time.Date(0, 0, 0, …)` normalizes to `-0001-11-30`, a real date in 2 BC, which PostgreSQL would store instead of NULL.
-- **Reminder columns:** read with `reminder.ParseSchedule(row.ReminderTime, row.Timezone)`; write `s.Time()` and `s.Timezone()`.
-- **`daily_solves` unique violation:** return `challenge.ErrAlreadyEntered`.
-- **Duplicates:** `postgres/model.go` still has its own `PenaltyCompleted`/`PenaltyPlus2`/`PenaltyDNF` strings. Remove them when the rows convert to domain types.
+The postgres adapter's conversions (times, penalties, puzzles, dates, the nullable `last_sent_date`, reminder columns, the daily entry conflict) are in `.claude/docs/postgres.md`, under Conversions.
 
 ## Tests
 

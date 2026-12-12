@@ -33,3 +33,5 @@ go.work.sum
 
 # Secret
 config.yaml
+# cmd/migratedata parity output: holds user IDs
+parity-report.csv

@@ -108,3 +108,55 @@ func TestValidateDatabaseConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestAzureSQLConnString(t *testing.T) {
+	cfg := AzureSQLConfig{Host: "cube.database.windows.net", Username: "bot", Password: "p@ss/w:rd?#%&", Database: "cube crafter"}
+	got, err := cfg.ConnString()
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(got)
+	if err != nil {
+		t.Fatalf("ConnString() = %q, not a URL: %v", got, err)
+	}
+	pass, _ := u.User.Password()
+	q := u.Query()
+	if u.Scheme != "sqlserver" || u.Host != "cube.database.windows.net:1433" ||
+		u.User.Username() != "bot" || pass != cfg.Password ||
+		q.Get("database") != "cube crafter" || q.Get("encrypt") != "true" {
+		t.Errorf("ConnString() = %q, parsed back to scheme %q host %q user %q password %q query %v",
+			got, u.Scheme, u.Host, u.User.Username(), pass, q)
+	}
+	if q.Has("TrustServerCertificate") {
+		t.Errorf("ConnString() = %q, want the certificate checked by default", got)
+	}
+
+	local := cfg
+	local.TrustServerCertificate = true
+	got, err = local.ConnString()
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err = url.Parse(got)
+	if err != nil {
+		t.Fatalf("ConnString() = %q, not a URL: %v", got, err)
+	}
+	if q := u.Query(); q.Get("TrustServerCertificate") != "true" || q.Get("encrypt") != "true" {
+		t.Errorf("ConnString() with TrustServerCertificate = %q, want the certificate trusted and the connection still encrypted", got)
+	}
+
+	for _, missing := range []string{"host", "username", "database"} {
+		c := cfg
+		switch missing {
+		case "host":
+			c.Host = ""
+		case "username":
+			c.Username = ""
+		case "database":
+			c.Database = ""
+		}
+		if _, err := c.ConnString(); err == nil || !strings.Contains(err.Error(), "azure_sql."+missing) {
+			t.Errorf("ConnString() without %s: err = %v, want it named", missing, err)
+		}
+	}
+}

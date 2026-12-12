@@ -16,6 +16,7 @@ import (
 type Config struct {
 	Discord  DiscordConfig  `yaml:"discord"`
 	Postgres PostgresConfig `yaml:"postgres"`
+	AzureSQL AzureSQLConfig `yaml:"azure_sql"`
 	Topgg    TopggConfig    `yaml:"topgg"`
 	Botlist  BotlistConfig  `yaml:"botlist"`
 }
@@ -74,6 +75,50 @@ func (c PostgresConfig) ConnString() string {
 		u.RawQuery = url.Values{"sslmode": {c.SSLMode}}.Encode()
 	}
 	return u.String()
+}
+
+// AzureSQLConfig is the old Azure SQL database, read only by cmd/migratedata
+// for the one-time copy into PostgreSQL. The bot never uses it.
+type AzureSQLConfig struct {
+	Host     string `yaml:"host"`
+	Port     string `yaml:"port"`
+	Username string `yaml:"username"`
+	Password string `yaml:"password"`
+	Database string `yaml:"database"`
+	// TrustServerCertificate skips the check that the server's certificate is
+	// signed by an authority this machine trusts; the connection stays
+	// encrypted. Set it only for a local SQL Server container, whose
+	// certificate is self-signed. Never for Azure: there the check is what
+	// proves the server is Azure before the password is sent.
+	TrustServerCertificate bool `yaml:"trust_server_certificate"`
+}
+
+// ConnString returns the sqlserver:// URL for go-mssqldb, with an encrypted
+// connection that verifies the server's certificate unless
+// TrustServerCertificate is set. The username and password are escaped. An
+// empty port means 1433. It fails if host, username or database is missing.
+func (c AzureSQLConfig) ConnString() (string, error) {
+	required := []struct{ name, value string }{
+		{"azure_sql.host", c.Host},
+		{"azure_sql.username", c.Username},
+		{"azure_sql.database", c.Database},
+	}
+	for _, f := range required {
+		if f.value == "" {
+			return "", fmt.Errorf("config: %s is required", f.name)
+		}
+	}
+	query := url.Values{"database": {c.Database}, "encrypt": {"true"}}
+	if c.TrustServerCertificate {
+		query.Set("TrustServerCertificate", "true")
+	}
+	u := url.URL{
+		Scheme:   "sqlserver",
+		User:     url.UserPassword(c.Username, c.Password),
+		Host:     net.JoinHostPort(c.Host, cmp.Or(c.Port, "1433")),
+		RawQuery: query.Encode(),
+	}
+	return u.String(), nil
 }
 
 // validateDatabaseConfig reports the first required database field that is

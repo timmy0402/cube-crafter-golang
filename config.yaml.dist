@@ -11,6 +11,17 @@ postgres:
   password: ""
   database: "cubecrafter"
   ssl_mode: ""
+# The old Azure SQL database. Only cmd/migratedata reads it, for the one-time
+# copy into PostgreSQL at cutover; the bot doesn't need it.
+azure_sql:
+  host: ""
+  port: "1433"
+  username: ""
+  password: ""
+  database: ""
+  # true only for a local SQL Server container, whose certificate is
+  # self-signed; never for Azure. The connection is encrypted either way.
+  trust_server_certificate: false
 topgg:
   token: ""
 botlist:
