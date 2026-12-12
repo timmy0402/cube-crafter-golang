@@ -2,12 +2,15 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"cubecrafter/app/usecase"
 )
 
 const (
@@ -56,10 +59,13 @@ func NewPool(ctx context.Context, connString string) (*pgxpool.Pool, error) {
 }
 
 // Client runs the bot's queries. Its methods are grouped one file per table,
-// and return the row types in model.go. Create it with NewClient.
+// and return domain types. Create it with NewClient.
 type Client struct {
 	db querier
 }
+
+// A Client is every repository the use cases need.
+var _ usecase.Store = (*Client)(nil)
 
 func NewClient(pool *pgxpool.Pool) *Client {
 	return &Client{db: pool}
@@ -73,4 +79,22 @@ func (c *Client) WithTx(ctx context.Context, fn func(tx *Client) error) error {
 	return pgx.BeginFunc(ctx, c.db, func(tx pgx.Tx) error {
 		return fn(&Client{db: tx})
 	})
+}
+
+// TxManager returns c's transactions as the use cases' port. The callback gets
+// the Client bound to the transaction, as with WithTx.
+func (c *Client) TxManager() usecase.TxManager {
+	return usecase.TxFunc(func(ctx context.Context, fn func(tx usecase.Store) error) error {
+		return c.WithTx(ctx, func(tx *Client) error { return fn(tx) })
+	})
+}
+
+// collectOne scans the only row of rows into a T. ok is false when there is no
+// row.
+func collectOne[T any](rows pgx.Rows) (row T, ok bool, err error) {
+	row, err = pgx.CollectOneRow(rows, pgx.RowToStructByName[T])
+	if errors.Is(err, pgx.ErrNoRows) {
+		return row, false, nil
+	}
+	return row, err == nil, err
 }

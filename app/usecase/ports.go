@@ -1,0 +1,90 @@
+package usecase
+
+import (
+	"context"
+
+	"cubecrafter/app/domain/challenge"
+	"cubecrafter/app/domain/civil"
+	"cubecrafter/app/domain/puzzle"
+	"cubecrafter/app/domain/reminder"
+	"cubecrafter/app/domain/solve"
+	"cubecrafter/app/domain/user"
+)
+
+// UserRepo finds and creates users.
+//
+// A use case that writes calls EnsureUser first inside its transaction. Its
+// upsert locks the user's row until the transaction ends, so two writes by one
+// user run one after the other, and a recompute from the full history can't
+// miss a solve that a parallel transaction is about to commit.
+type UserRepo interface {
+	GetUser(ctx context.Context, discordID int64) (u user.User, ok bool, err error)
+	EnsureUser(ctx context.Context, discordID int64, username string) (user.User, error)
+}
+
+// SolveRepo stores recorded solves. Every list of attempts is newest first.
+type SolveRepo interface {
+	InsertSolveTime(ctx context.Context, userID int64, p puzzle.Puzzle, a solve.Attempt) (timeID int64, err error)
+	RecentSolveTimes(ctx context.Context, userID int64, p puzzle.Puzzle, limit int) ([]solve.Attempt, error)
+	AllSolveTimes(ctx context.Context, userID int64, p puzzle.Puzzle) ([]solve.Attempt, error)
+	GetSolveTime(ctx context.Context, timeID int64) (a solve.Attempt, userID int64, p puzzle.Puzzle, ok bool, err error)
+	UpdateSolveTime(ctx context.Context, timeID int64, a solve.Attempt) error
+	DeleteSolveTime(ctx context.Context, timeID int64) error
+}
+
+// StatsRepo stores personal bests, which are always computed from the full
+// history (solve.BestsFrom) before they are written.
+type StatsRepo interface {
+	GetUserStat(ctx context.Context, userID int64, p puzzle.Puzzle) (solve.PersonalBests, error)
+	UpsertUserStat(ctx context.Context, userID int64, p puzzle.Puzzle, b solve.PersonalBests) error
+}
+
+// ChallengeRepo stores the daily challenge and its entries.
+type ChallengeRepo interface {
+	GetDailyScramble(ctx context.Context, d civil.Date) (c challenge.Daily, ok bool, err error)
+	InsertDailyScramble(ctx context.Context, c challenge.Daily) (inserted bool, err error)
+	GetDailySolve(ctx context.Context, userID int64, d civil.Date) (e challenge.Entry, ok bool, err error)
+	// InsertDailySolve returns challenge.ErrAlreadyEntered if the user already
+	// has an entry for d. The transaction stays usable.
+	InsertDailySolve(ctx context.Context, userID int64, d civil.Date, a solve.Attempt) error
+	// Leaderboard returns the entries for d of the users with these Discord
+	// IDs, in no order: sort them with challenge.Rank.
+	Leaderboard(ctx context.Context, d civil.Date, discordIDs []int64) ([]challenge.Standing, error)
+}
+
+// ReminderRepo stores daily reminders.
+type ReminderRepo interface {
+	UpsertDailyReminder(ctx context.Context, userID int64, s reminder.Schedule) error
+	GetDailyReminder(ctx context.Context, userID int64) (r reminder.Reminder, ok bool, err error)
+	DisableDailyReminder(ctx context.Context, userID int64) (found bool, err error)
+	// ActiveDailyReminders also returns the IDs of active reminders whose stored
+	// schedule no longer parses, for the caller to log.
+	ActiveDailyReminders(ctx context.Context) (active []reminder.Active, badIDs []int64, err error)
+	MarkReminderSent(ctx context.Context, reminderID int64, localDay civil.Date) error
+}
+
+// Store is every repository. A transaction hands its callback one.
+type Store interface {
+	UserRepo
+	SolveRepo
+	StatsRepo
+	ChallengeRepo
+	ReminderRepo
+}
+
+// TxManager runs fn in a transaction: every Store method called on tx runs in
+// it. It commits if fn returns nil and rolls back otherwise, including when fn
+// panics.
+type TxManager interface {
+	WithTx(ctx context.Context, fn func(tx Store) error) error
+}
+
+// TxFunc is a function that is a TxManager, as http.HandlerFunc is a Handler.
+// It lets an adapter whose transaction callback takes its own client type
+// provide a TxManager without a named type.
+type TxFunc func(ctx context.Context, fn func(tx Store) error) error
+
+// WithTx calls f.
+func (f TxFunc) WithTx(ctx context.Context, fn func(tx Store) error) error {
+	return f(ctx, fn)
+}

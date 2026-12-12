@@ -2,35 +2,33 @@ package postgres
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+
+	"cubecrafter/app/domain/user"
 )
 
 // GetUser returns the user with this Discord ID. ok is false if there is none.
-func (c *Client) GetUser(ctx context.Context, discordID int64) (u User, ok bool, err error) {
+func (c *Client) GetUser(ctx context.Context, discordID int64) (u user.User, ok bool, err error) {
 	query := `
 		SELECT user_id, discord_id, username, join_date
 		FROM users
 		WHERE discord_id = $1`
 	rows, err := c.db.Query(ctx, query, discordID)
 	if err != nil {
-		return User{}, false, fmt.Errorf("postgres: get user: %w", err)
+		return user.User{}, false, fmt.Errorf("postgres: get user: %w", err)
 	}
-	u, err = pgx.CollectOneRow(rows, pgx.RowToStructByName[User])
-	if errors.Is(err, pgx.ErrNoRows) {
-		return User{}, false, nil
-	}
+	row, ok, err := collectOne[User](rows)
 	if err != nil {
-		return User{}, false, fmt.Errorf("postgres: get user: %w", err)
+		return user.User{}, false, fmt.Errorf("postgres: get user: %w", err)
 	}
-	return u, true, nil
+	return row.toDomain(), ok, nil
 }
 
 // GetUsersByDiscordIDs returns the users with these Discord IDs, keyed by
 // Discord ID. IDs with no user are left out.
-func (c *Client) GetUsersByDiscordIDs(ctx context.Context, discordIDs []int64) (map[int64]User, error) {
+func (c *Client) GetUsersByDiscordIDs(ctx context.Context, discordIDs []int64) (map[int64]user.User, error) {
 	query := `
 		SELECT user_id, discord_id, username, join_date
 		FROM users
@@ -43,17 +41,19 @@ func (c *Client) GetUsersByDiscordIDs(ctx context.Context, discordIDs []int64) (
 	if err != nil {
 		return nil, fmt.Errorf("postgres: get users: %w", err)
 	}
-	byID := make(map[int64]User, len(users))
+	byID := make(map[int64]user.User, len(users))
 	for _, u := range users {
-		byID[u.DiscordID] = u
+		byID[u.DiscordID] = u.toDomain()
 	}
 	return byID, nil
 }
 
 // EnsureUser creates the user, or updates the name of an existing one, and
-// returns the row. It is one statement, so two first-time commands from the
-// same user can't race into a unique violation.
-func (c *Client) EnsureUser(ctx context.Context, discordID int64, username string) (User, error) {
+// returns it. It is one statement, so two first-time commands from the same
+// user can't race into a unique violation. Inside a transaction it also locks
+// the user's row until he transaction ends, which makes one user's writes run
+// one after the other.
+func (c *Client) EnsureUser(ctx context.Context, discordID int64, username string) (user.User, error) {
 	query := `
 		INSERT INTO users (discord_id, username)
 		VALUES ($1, $2)
@@ -61,11 +61,11 @@ func (c *Client) EnsureUser(ctx context.Context, discordID int64, username strin
 		RETURNING user_id, discord_id, username, join_date`
 	rows, err := c.db.Query(ctx, query, discordID, username)
 	if err != nil {
-		return User{}, fmt.Errorf("postgres: ensure user: %w", err)
+		return user.User{}, fmt.Errorf("postgres: ensure user: %w", err)
 	}
-	u, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[User])
+	row, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[User])
 	if err != nil {
-		return User{}, fmt.Errorf("postgres: ensure user: %w", err)
+		return user.User{}, fmt.Errorf("postgres: ensure user: %w", err)
 	}
-	return u, nil
+	return row.toDomain(), nil
 }

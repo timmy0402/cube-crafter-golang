@@ -23,8 +23,8 @@ func TestGetUser(t *testing.T) {
 	if got != created {
 		t.Fatalf("GetUser = %+v, want %+v", got, created)
 	}
-	if got.DiscordID != 42 || got.Username != "alice" || got.UserID == 0 || got.JoinDate.IsZero() {
-		t.Fatalf("GetUser = %+v, want discord_id 42, username alice, and a user_id and join_date", got)
+	if got.DiscordID != 42 || got.Name != "alice" || got.ID == 0 {
+		t.Fatalf("GetUser = %+v, want discord_id 42, name alice and a user_id", got)
 	}
 }
 
@@ -39,8 +39,8 @@ func TestEnsureUserUpdatesName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.UserID != first.UserID || second.Username != "alice2" {
-		t.Fatalf("second EnsureUser = %+v, want user_id %d renamed to alice2", second, first.UserID)
+	if second.ID != first.ID || second.Name != "alice2" {
+		t.Fatalf("second EnsureUser = %+v, want user_id %d renamed to alice2", second, first.ID)
 	}
 	if n := count(t, c, "users"); n != 1 {
 		t.Fatalf("users has %d rows, want 1", n)
@@ -59,7 +59,7 @@ func TestEnsureUserConcurrent(t *testing.T) {
 	for i := range n {
 		wg.Go(func() {
 			u, err := c.EnsureUser(t.Context(), 42, "alice")
-			ids[i], errs[i] = u.UserID, err
+			ids[i], errs[i] = u.ID, err
 		})
 	}
 	wg.Wait()
@@ -89,7 +89,7 @@ func TestGetUsersByDiscordIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[1].Username != "a" || got[3].Username != "c" {
+	if len(got) != 2 || got[1].Name != "a" || got[3].Name != "c" {
 		t.Fatalf("GetUsersByDiscordIDs = %+v, want users 1 (a) and 3 (c) only", got)
 	}
 }

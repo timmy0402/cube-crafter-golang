@@ -119,3 +119,9 @@ type Reminder struct {
 	Active   bool
 	LastSent civil.Date // the user's local date it last fired; zero if never
 }
+
+// Active is an active reminder with the Discord ID to send it to.
+type Active struct {
+	Reminder
+	DiscordID int64
+}
