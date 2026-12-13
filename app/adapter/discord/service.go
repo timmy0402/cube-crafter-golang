@@ -43,7 +43,24 @@ const (
 	routeEditOriginal        = "PATCH /webhooks/{app}/{token}/messages/@original"
 	routeGlobalCommands      = "PUT /applications/{app}/commands"
 	routeGuildCommands       = "PUT /applications/{app}/guilds/{guild}/commands"
+	routeGuildMembers        = "GET /guilds/{guild}/members"
+	routeGuild               = "GET /guilds/{guild}"
 )
+
+// guildMemberPageSize is the most members one GET /guilds/{guild}/members
+// returns.
+const guildMemberPageSize = 1000
+
+// guildMemberResponse is one member in the body of GET /guilds/{guild}/members.
+// Only the user is read. Discord marks it optional, so a member may lack one.
+type guildMemberResponse struct {
+	User *userResponse `json:"user"`
+}
+
+// guildResponse is the body of GET /guilds/{guild}. Only the name is read.
+type guildResponse struct {
+	Name string `json:"name"`
+}
 
 // GatewayBot fetches the gateway URL, the recommended shard count and the
 // session start limit. It satisfies gateway.BotInfoSource.
@@ -117,6 +134,75 @@ func (s *Service) RegisterCommands(ctx context.Context, appID, guildID int64, cm
 	}
 	defer resp.Body.Close()
 	return checkStatus(resp, route)
+}
+
+// GuildMemberIDs returns the user ID of every member of a guild, bots
+// included. It pages through GET /guilds/{guild}/members, 1,000 members a
+// call, each page starting after the highest user ID of the one before, until
+// a page comes back short. It needs the Server Members intent enabled on the
+// application: without it Discord answers 403.
+func (s *Service) GuildMemberIDs(ctx context.Context, guildID int64) ([]int64, error) {
+	var (
+		ids   []int64
+		after int64
+	)
+	for {
+		page, err := s.guildMemberPage(ctx, guildID, after)
+		if err != nil {
+			return nil, err
+		}
+		highest := after
+		for _, m := range page {
+			if m.User == nil {
+				continue
+			}
+			ids = append(ids, m.User.ID)
+			highest = max(highest, m.User.ID)
+		}
+		if len(page) < guildMemberPageSize {
+			return ids, nil
+		}
+		if highest == after {
+			// Asking again would return the same page forever.
+			return nil, fmt.Errorf("discord: %s: a full page of guild %d after user %d has no higher user ID", routeGuildMembers, guildID, after)
+		}
+		after = highest
+	}
+}
+
+// guildMemberPage fetches the members of a guild whose user ID is above after.
+func (s *Service) guildMemberPage(ctx context.Context, guildID, after int64) ([]guildMemberResponse, error) {
+	resp, err := s.client.ListGuildMembers(ctx, guildID, after, guildMemberPageSize)
+	if err != nil {
+		return nil, requestError(routeGuildMembers, err)
+	}
+	defer resp.Body.Close()
+	if err := checkStatus(resp, routeGuildMembers); err != nil {
+		return nil, err
+	}
+	var page []guildMemberResponse
+	if err := json.UnmarshalRead(resp.Body, &page, decodeOpts); err != nil {
+		return nil, fmt.Errorf("discord: decode %s: %w", routeGuildMembers, err)
+	}
+	return page, nil
+}
+
+// GuildName returns the name of a guild the bot is in. GET /guilds/{guild}
+// needs no intent.
+func (s *Service) GuildName(ctx context.Context, guildID int64) (string, error) {
+	resp, err := s.client.GetGuild(ctx, guildID)
+	if err != nil {
+		return "", requestError(routeGuild, err)
+	}
+	defer resp.Body.Close()
+	if err := checkStatus(resp, routeGuild); err != nil {
+		return "", err
+	}
+	var g guildResponse
+	if err := json.UnmarshalRead(resp.Body, &g, decodeOpts); err != nil {
+		return "", fmt.Errorf("discord: decode %s: %w", routeGuild, err)
+	}
+	return g.Name, nil
 }
 
 // requestError wraps an error from sending a request. A *url.Error repeats

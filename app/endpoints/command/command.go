@@ -27,6 +27,7 @@ type Deps struct {
 	AdjustSolve   AdjustSolve
 	GetScramble   GetScramble
 	GetSessions   GetSessions
+	Leaderboard   Leaderboard
 	// ScrambleImage turns a scramble's picture, a base64 PNG from the
 	// Scrambler, into the PNG /scramble sends.
 	ScrambleImage ImagePreparer
@@ -57,6 +58,9 @@ type (
 	GetSessions interface {
 		Execute(ctx context.Context, p puzzle.Puzzle, n int) ([]string, error)
 	}
+	Leaderboard interface {
+		Execute(ctx context.Context, guildID int64) (usecase.LeaderboardResult, error)
+	}
 )
 
 // All returns every command the bot has.
@@ -70,6 +74,7 @@ func All(deps Deps) []Command {
 		adjustTime(deps.AdjustSolve),
 		scramble(deps.GetScramble, deps.ScrambleImage),
 		sessions(deps.GetSessions),
+		leaderboard(deps.Leaderboard),
 	}
 }
 

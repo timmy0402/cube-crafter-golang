@@ -14,13 +14,14 @@ Fixed choices:
 | File | Contents |
 |---|---|
 | `usecase.go` | Package doc. |
-| `ports.go` | `UserRepo`, `SolveRepo`, `StatsRepo`, `ChallengeRepo`, `ReminderRepo`, `Store`, `TxManager`, `TxFunc`; `ScrambleSource` (`One`, `Many`), `Scramble{Text, Image}` and `ErrScramblerUnavailable`, which every error of a `ScrambleSource` wraps. |
+| `ports.go` | `UserRepo`, `SolveRepo`, `StatsRepo`, `ChallengeRepo`, `ReminderRepo`, `Store`, `TxManager`, `TxFunc`; `ScrambleSource` (`One`, `Many`), `Scramble{Text, Image}` and `ErrScramblerUnavailable`, which every error of a `ScrambleSource` wraps. `MemberSource` (`GuildMembers`) and `Guild{Name, MemberIDs}`, whose IDs may be shared and must not be changed. `Clock` (`Now`) and `ClockFunc`, a function that is a `Clock` as `TxFunc` is a `TxManager`: `cmd/main.go` wires `ClockFunc(time.Now)`. |
 | `solve.go` | `ErrSolveNotFound`, `ErrNotYourSolve`; `ownedSolve` (a solve and its puzzle, if it is the user's); `recomputeBests` (`AllSolveTimes` → `solve.BestsFrom` → `UpsertUserStat`). |
 | `solve_history.go` | `SolveHistory` (`/time`), `SolveHistoryResult`, `historyLength` (15), `average`. |
 | `personal_bests.go` | `ShowPersonalBests` (`/personal_bests`), `PersonalBestsResult`. |
 | `delete_solve.go` | `DeleteSolve` (`/delete_time`), `DeleteSolveInput`. |
 | `adjust_solve.go` | `AdjustSolve` (`/adjust_time`), `AdjustSolveInput`, `AdjustSolveResult`, `AdjustOp` (`AdjustPlus2`, `AdjustDNF`). |
 | `scramble.go` | `GetScramble` (`/scramble`) and `GetSessions` (`/sessions`). |
+| `leaderboard.go` | `Leaderboard` (`/leaderboard`), `LeaderboardResult`. |
 
 ## The use cases
 
@@ -32,6 +33,7 @@ Fixed choices:
 | `AdjustSolve` | `TxManager` | Yes | `(ctx, AdjustSolveInput) (AdjustSolveResult, error)`. `EnsureUser` → `ownedSolve` → `WithPlus2` or `WithDNF` → `UpdateSolveTime` → `recomputeBests`. Returns the solve before and after. |
 | `GetScramble` | `ScrambleSource` | — | `(ctx, p) (Scramble, error)`. Passes `One` through. |
 | `GetSessions` | `ScrambleSource` | — | `(ctx, p, n) ([]string, error)`. `p.CheckSessions(n)` first, so a refused count never reaches the Scrambler, then `Many`. The handler checks the cap too, before it defers, so its refusal stays ephemeral (scrambler.md). |
+| `Leaderboard` | `MemberSource`, `ChallengeRepo`, `Clock` | — | `(ctx, guildID) (LeaderboardResult, error)`. Today is `challenge.DateFor(clock.Now())`, read **before** the member list, so a fetch that runs past midnight UTC still shows the day the command was used. Then `GuildMembers`, then `Leaderboard(day, MemberIDs)`, then `challenge.Rank`. A member-source error returns before any query. No `UserRepo`: the query joins `users` itself. The `MemberSource` is the discord adapter's `MemberCache` (router.md, "Server members"). |
 
 A read use case reports a user with no row as `Registered: false`, with no error. It never creates the row: only writes do.
 
@@ -60,10 +62,11 @@ No database: every port is a fake (Build Plan 11: assert results and transaction
 
 | File | Covers |
 |---|---|
-| `mock_test.go` | `fakeStore`: users, solves and stats in maps; the history sorted newest first as the adapter sorts it; every call recorded in order. It embeds a nil `Store`, so a method the fake doesn't implement panics instead of passing silently. `fakeTx`: counts transactions, and puts the maps back when `fn` fails, as a rollback does. Helpers `secs`, `start`, `addUser`, `addSolve`, `show`. |
+| `mock_test.go` | `fakeStore`: users, solves and stats in maps; the history sorted newest first as the adapter sorts it; every call recorded in order. It embeds a nil `Store`, so a method the fake doesn't implement panics instead of passing silently. `fakeTx`: counts transactions, and puts the maps back when `fn` fails, as a rollback does. Helpers `secs`, `start`, `addUser`, `addSolve`, `show`. `fakeMemberSource`, and `fakeChallenges` (only `Leaderboard`; it embeds a nil `ChallengeRepo`). |
 | `solve_history_test.go` | No user row; 0, 4, 5, 12 and 16 solves: at most 15 shown, newest first, averages appear at 5 and 12 and come from the latest solves; another puzzle's solves never shown; a DNF average. |
 | `personal_bests_test.go` | No user row; no stats row (every best nil); the stored bests returned as they are, with no recompute. |
 | `delete_solve_test.go` | Deleting the best single lowers it to the next one, in one transaction, `EnsureUser` first, the name refreshed; deleting the last solve stores all-nil bests; not found and someone else's solve: nothing written, the new user row rolled back. |
 | `adjust_solve_test.go` | `+2` and DNF on a finished solve, DNF on a `+2` and on a DNF: `Raw` kept, bests recomputed, one transaction; a second `+2`, a `+2` on a DNF, not found and someone else's: nothing written; an unknown `AdjustOp`. |
 | `scramble_test.go` | Both use cases pass the source's answer and errors through (`fakeScrambleSource`); `GetSessions` refuses over the cap, zero and a puzzle it doesn't offer without calling the source. |
+| `leaderboard_test.go` | Standings ranked (a `+2` counts, DNFs last); the server's name and member IDs passed through; the day is the UTC date (20:00 at UTC-8 queries the next day); no entries; a member-source failure makes no query; a query failure. |
 | `usecase_test.go` | The import guard. |

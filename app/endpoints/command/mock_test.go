@@ -174,6 +174,19 @@ func (f *fakeGetSessions) Execute(_ context.Context, p puzzle.Puzzle, n int) ([]
 	return f.res, f.err
 }
 
+type fakeLeaderboard struct {
+	res      usecase.LeaderboardResult
+	err      error
+	gotGuild int64
+	calls    int
+}
+
+func (f *fakeLeaderboard) Execute(_ context.Context, guildID int64) (usecase.LeaderboardResult, error) {
+	f.gotGuild = guildID
+	f.calls++
+	return f.res, f.err
+}
+
 // recordingResponder records what a router sends: in calls, "callback <type>"
 // or "edit", in order.
 type recordingResponder struct {
@@ -199,19 +212,41 @@ func (r *recordingResponder) EditOriginalResponse(_ context.Context, _ int64, _ 
 	return nil
 }
 
+// testGuildID is the server that route's interactions come from.
+const testGuildID = 300
+
 // route delivers c, with options as Discord sends them (a JSON array), to a
-// router that has only c, and returns what the router sent.
+// router that has only c, as used in server testGuildID, and returns what the
+// router sent.
 func route(t *testing.T, c Command, options string) *recordingResponder {
+	t.Helper()
+	return routeInteraction(t, c, fmt.Sprintf(`{
+		"id": "100", "application_id": "200", "type": 2, "token": "tok",
+		"guild_id": "%d", "channel_id": "400",
+		"member": {"user": {"id": "%d", "username": %q}},
+		"data": {"id": "1", "name": %q, "type": 1, "options": %s}
+	}`, testGuildID, testUserID, testUsername, c.Definition.Name, options))
+}
+
+// routeDM is route for c used in a DM, with no options: Discord sends the user
+// in "user" and no guild.
+func routeDM(t *testing.T, c Command) *recordingResponder {
+	t.Helper()
+	return routeInteraction(t, c, fmt.Sprintf(`{
+		"id": "100", "application_id": "200", "type": 2, "token": "tok",
+		"channel_id": "400",
+		"user": {"id": "%d", "username": %q},
+		"data": {"id": "1", "name": %q, "type": 1}
+	}`, testUserID, testUsername, c.Definition.Name))
+}
+
+// routeInteraction delivers an INTERACTION_CREATE with this data to a router
+// that has only c, and returns what the router sent.
+func routeInteraction(t *testing.T, c Command, data string) *recordingResponder {
 	t.Helper()
 	rr := &recordingResponder{}
 	r := endpoints.NewRouter(rr, slog.New(slog.DiscardHandler))
 	r.Command(c.Definition.Name, c.Handler)
-	data := fmt.Sprintf(`{
-		"id": "100", "application_id": "200", "type": 2, "token": "tok",
-		"guild_id": "300", "channel_id": "400",
-		"member": {"user": {"id": "%d", "username": %q}},
-		"data": {"id": "1", "name": %q, "type": 1, "options": %s}
-	}`, testUserID, testUsername, c.Definition.Name, options)
 	r.HandleEvent(t.Context(), gateway.Event{Type: "INTERACTION_CREATE", Data: jsontext.Value(data)})
 	return rr
 }

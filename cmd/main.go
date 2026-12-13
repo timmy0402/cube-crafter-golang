@@ -35,6 +35,10 @@ const (
 	scramblerCutoff = 15 * time.Second
 )
 
+// memberCacheTTL is how long a server's member list is kept for /leaderboard.
+// A member who joins within it appears once it runs out.
+const memberCacheTTL = 5 * time.Minute
+
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := run(logger); err != nil {
@@ -97,6 +101,8 @@ func run(logger *slog.Logger) error {
 		AdjustSolve:   usecase.NewAdjustSolve(txm),
 		GetScramble:   usecase.NewGetScramble(scrambles),
 		GetSessions:   usecase.NewGetSessions(scrambles),
+		Leaderboard: usecase.NewLeaderboard(
+			discord.NewMemberCache(discordService, memberCacheTTL), db, usecase.ClockFunc(time.Now)),
 		ScrambleImage: imaging.Prepare,
 	})
 	if err := discordService.RegisterCommands(ctx, appID, devGuildID, command.Definitions(commands)); err != nil {

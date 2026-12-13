@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"errors"
+	"time"
 
 	"cubecrafter/app/domain/challenge"
 	"cubecrafter/app/domain/civil"
@@ -106,4 +107,34 @@ type ScrambleSource interface {
 	One(ctx context.Context, p puzzle.Puzzle) (Scramble, error)
 	// Many returns n scrambles of p, without pictures.
 	Many(ctx context.Context, p puzzle.Puzzle, n int) ([]string, error)
+}
+
+// Guild is a Discord server, as a leaderboard needs it.
+type Guild struct {
+	Name string
+	// MemberIDs are the members' Discord user IDs, bots included. The slice
+	// may be shared with other callers, so don't change it.
+	MemberIDs []int64
+}
+
+// MemberSource gives a server's name and its members. A source may keep them
+// for a few minutes, so a member who has just joined can be missing for that
+// long.
+type MemberSource interface {
+	GuildMembers(ctx context.Context, guildID int64) (Guild, error)
+}
+
+// Clock tells the time. The daily challenge's "today" comes from it, so a test
+// can choose the day.
+type Clock interface {
+	Now() time.Time
+}
+
+// ClockFunc is a function that is a Clock: ClockFunc(time.Now) is the real
+// one.
+type ClockFunc func() time.Time
+
+// Now calls f.
+func (f ClockFunc) Now() time.Time {
+	return f()
 }

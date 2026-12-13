@@ -3,7 +3,10 @@ package discord
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -152,5 +155,122 @@ func TestServiceEditOriginalResponseErrorHidesToken(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), token) {
 		t.Fatalf("EditOriginalResponse = %v, want the token left out", err)
+	}
+}
+
+// GuildMemberIDs asks for 1,000 members a page, each page after the highest
+// user ID of the one before, and stops at the first short page.
+func TestServiceGuildMemberIDs(t *testing.T) {
+	tests := []struct {
+		name      string
+		members   int
+		wantAfter []int // index of the member each request starts after, -1 for the start
+	}{
+		{"empty guild", 0, []int{-1}},
+		{"one short page", 3, []int{-1}},
+		{"exactly one page", 1000, []int{-1, 999}},
+		{"three pages", 2500, []int{-1, 999, 1999}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ids := make([]int64, tt.members)
+			for i := range ids {
+				ids[i] = 80351110224678912 + int64(i)*7 // snowflake-sized, not contiguous
+			}
+			srv, queries := memberServer(t, ids)
+
+			got, err := NewService(testClient(t, srv, "t")).GuildMemberIDs(t.Context(), testGuildID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, ids) {
+				t.Errorf("GuildMemberIDs returned %d IDs, want all %d in order", len(got), len(ids))
+			}
+			qs := queries()
+			if len(qs) != len(tt.wantAfter) {
+				t.Fatalf("made %d requests, want %d", len(qs), len(tt.wantAfter))
+			}
+			for i, q := range qs {
+				want := "0"
+				if tt.wantAfter[i] >= 0 {
+					want = strconv.FormatInt(ids[tt.wantAfter[i]], 10)
+				}
+				if q.Get("limit") != "1000" || q.Get("after") != want {
+					t.Errorf("request %d: limit=%s after=%s, want limit=1000 after=%s", i, q.Get("limit"), q.Get("after"), want)
+				}
+			}
+		})
+	}
+}
+
+// Discord marks a member's user optional; a member without one is skipped.
+func TestServiceGuildMemberIDsSkipsMemberWithoutUser(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"user": {"id": "5", "username": "a"}}, {"nick": "no user"}, {"user": {"id": "9", "username": "b"}}]`))
+	}))
+	defer srv.Close()
+
+	got, err := NewService(testClient(t, srv, "t")).GuildMemberIDs(t.Context(), testGuildID)
+	if err != nil || !slices.Equal(got, []int64{5, 9}) {
+		t.Fatalf("GuildMemberIDs = %v, %v; want [5 9]", got, err)
+	}
+}
+
+// A full page whose highest user ID doesn't move past after would be asked for
+// again forever, so it is an error instead.
+func TestServiceGuildMemberIDsStuckPage(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write([]byte("[" + strings.Repeat(`{"nick": "x"},`, 999) + `{"nick": "x"}]`))
+	}))
+	defer srv.Close()
+
+	_, err := NewService(testClient(t, srv, "t")).GuildMemberIDs(t.Context(), testGuildID)
+	if err == nil || !strings.Contains(err.Error(), "no higher user ID") {
+		t.Fatalf("GuildMemberIDs = %v, want an error about the page not moving", err)
+	}
+	if n := requests.Load(); n != 1 {
+		t.Errorf("made %d requests, want 1", n)
+	}
+}
+
+// Without the Server Members intent Discord answers 403.
+func TestServiceGuildMemberIDsErrorStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"message": "Missing Access", "code": 50001}`, http.StatusForbidden)
+	}))
+	defer srv.Close()
+
+	_, err := NewService(testClient(t, srv, "t")).GuildMemberIDs(t.Context(), testGuildID)
+	if err == nil || !strings.Contains(err.Error(), "403") || !strings.Contains(err.Error(), "GET /guilds/{guild}/members") {
+		t.Fatalf("GuildMemberIDs = %v, want a 403 error naming the route", err)
+	}
+}
+
+func TestServiceGuildName(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v10/guilds/300" {
+			t.Errorf("request = %s %s, want GET /api/v10/guilds/300", r.Method, r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"id": "300", "name": "Cube Club", "roles": [], "emojis": []}`))
+	}))
+	defer srv.Close()
+
+	got, err := NewService(testClient(t, srv, "t")).GuildName(t.Context(), testGuildID)
+	if err != nil || got != "Cube Club" {
+		t.Fatalf("GuildName = %q, %v; want Cube Club", got, err)
+	}
+}
+
+func TestServiceGuildNameErrorStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"message": "Unknown Guild", "code": 10004}`, http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	_, err := NewService(testClient(t, srv, "t")).GuildName(t.Context(), testGuildID)
+	if err == nil || !strings.Contains(err.Error(), "404") || !strings.Contains(err.Error(), "GET /guilds/{guild}") {
+		t.Fatalf("GuildName = %v, want a 404 error naming the route", err)
 	}
 }

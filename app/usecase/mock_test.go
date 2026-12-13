@@ -8,6 +8,8 @@ import (
 	"slices"
 	"time"
 
+	"cubecrafter/app/domain/challenge"
+	"cubecrafter/app/domain/civil"
 	"cubecrafter/app/domain/puzzle"
 	"cubecrafter/app/domain/solve"
 	"cubecrafter/app/domain/user"
@@ -195,4 +197,39 @@ func (f *fakeScrambleSource) Many(_ context.Context, p puzzle.Puzzle, n int) ([]
 	f.calls++
 	f.puzzle, f.countN = p, n
 	return f.scrambles, f.err
+}
+
+// fakeMemberSource answers with guild and err, and records what it was asked.
+type fakeMemberSource struct {
+	guild Guild
+	err   error
+
+	calls    int
+	gotGuild int64
+}
+
+func (f *fakeMemberSource) GuildMembers(_ context.Context, guildID int64) (Guild, error) {
+	f.calls++
+	f.gotGuild = guildID
+	return f.guild, f.err
+}
+
+// fakeChallenges is a ChallengeRepo whose Leaderboard answers with standings
+// and err, and records what it was asked. The embedded ChallengeRepo is nil,
+// so any other method panics.
+type fakeChallenges struct {
+	ChallengeRepo
+
+	standings []challenge.Standing
+	err       error
+
+	calls  int
+	gotDay civil.Date
+	gotIDs []int64
+}
+
+func (f *fakeChallenges) Leaderboard(_ context.Context, d civil.Date, discordIDs []int64) ([]challenge.Standing, error) {
+	f.calls++
+	f.gotDay, f.gotIDs = d, discordIDs
+	return f.standings, f.err
 }

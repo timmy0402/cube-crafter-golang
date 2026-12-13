@@ -197,6 +197,33 @@ func (c *Client) BulkOverwriteGuildCommands(ctx context.Context, appID, guildID 
 	return c.Do(req)
 }
 
+// ListGuildMembers lists up to limit (1–1000) members of a guild, those whose
+// user ID is above after: GET /guilds/{guild}/members. Discord returns 200
+// with the members. It needs the Server Members intent enabled on the
+// application.
+func (c *Client) ListGuildMembers(ctx context.Context, guildID, after int64, limit int) (*http.Response, error) {
+	q := url.Values{}
+	q.Set("limit", strconv.Itoa(limit))
+	q.Set("after", strconv.FormatInt(after, 10))
+	u := apiURL + "/guilds/" + strconv.FormatInt(guildID, 10) + "/members?" + q.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	return c.Do(req)
+}
+
+// GetGuild fetches a guild the bot is in: GET /guilds/{guild}. Discord returns
+// 200 with the guild.
+func (c *Client) GetGuild(ctx context.Context, guildID int64) (*http.Response, error) {
+	u := apiURL + "/guilds/" + strconv.FormatInt(guildID, 10)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	return c.Do(req)
+}
+
 // withAttachments returns m with Attachments listing its Files, which Discord
 // needs to match each uploaded file to the message. A message without files
 // is returned as it is.
