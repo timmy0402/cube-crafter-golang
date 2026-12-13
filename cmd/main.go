@@ -13,11 +13,26 @@ import (
 
 	"cubecrafter/app/adapter/discord"
 	"cubecrafter/app/adapter/discord/gateway"
+	"cubecrafter/app/adapter/imaging"
 	"cubecrafter/app/adapter/postgres"
+	"cubecrafter/app/adapter/scrambler"
 	"cubecrafter/app/endpoints"
 	"cubecrafter/app/endpoints/command"
 	platformconfig "cubecrafter/app/platform/config"
 	"cubecrafter/app/usecase"
+)
+
+// Shutdown timing. Azure Container Apps kills the container 30 s after it
+// sends SIGTERM.
+const (
+	// shutdownGrace is how long commands still running get to finish after
+	// the signal. The gateway then closes each shard, which can take up to its
+	// 10 s write timeout, so the whole shutdown stays inside the 30 s.
+	shutdownGrace = 20 * time.Second
+	// scramblerCutoff is when Scrambler calls still waiting are cut short
+	// (scrambler.Client.Stop). Their commands then answer "Failed to retrieve
+	// scramble" in place of "thinking…", before shutdownGrace ends.
+	scramblerCutoff = 15 * time.Second
 )
 
 func main() {
@@ -67,12 +82,22 @@ func run(logger *slog.Logger) error {
 	// Commands are registered on every start.
 	// A dev guild gets them at once; without one they are registered globally.
 	txm := db.TxManager()
+	scrambles := scrambler.NewClient(&http.Client{Timeout: scrambler.Timeout})
+	context.AfterFunc(ctx, func() {
+		time.AfterFunc(scramblerCutoff, func() {
+			logger.Info("scrambler: cutting short calls still running, for shutdown")
+			scrambles.Stop()
+		})
+	})
 	commands := command.All(command.Deps{
 		AppID:         appID,
 		SolveHistory:  usecase.NewSolveHistory(db, db),
 		PersonalBests: usecase.NewShowPersonalBests(db, db),
 		DeleteSolve:   usecase.NewDeleteSolve(txm),
 		AdjustSolve:   usecase.NewAdjustSolve(txm),
+		GetScramble:   usecase.NewGetScramble(scrambles),
+		GetSessions:   usecase.NewGetSessions(scrambles),
+		ScrambleImage: imaging.Prepare,
 	})
 	if err := discordService.RegisterCommands(ctx, appID, devGuildID, command.Definitions(commands)); err != nil {
 		return fmt.Errorf("register commands: %w", err)
@@ -98,7 +123,8 @@ func run(logger *slog.Logger) error {
 			Status:     gateway.StatusOnline,
 			Activities: []gateway.ActivityRequest{{Name: "/scramble", Type: gateway.ActivityPlaying}},
 		},
-		Handler: router.HandleEvent,
+		Handler:       router.HandleEvent,
+		ShutdownGrace: shutdownGrace,
 	}
 	gw := gateway.NewManager(options)
 	return gw.Run(ctx)

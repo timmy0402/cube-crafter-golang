@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"cubecrafter/app/adapter/discord"
@@ -22,16 +23,69 @@ import (
 const interactionTimeout = 15 * time.Minute
 
 // Handler answers one interaction. The router sends the returned reply as the
-// interaction callback, within Discord's 3 seconds. A handler that returns an
-// error gets a generic ephemeral error reply instead.
+// interaction callback, within Discord's 3 seconds. A handler that may take
+// longer calls Defer first, and its reply then replaces the "thinking…".
+//
+// The router logs a returned error. With no reply, the user gets a generic
+// error reply instead. With a reply, the user gets that reply: a failure the
+// handler has its own words for, such as the Scrambler being down.
 type Handler func(ctx context.Context, in *discord.Interaction) (*discord.InteractionCallbackRequest, error)
 
 // Middleware wraps a Handler.
 type Middleware func(Handler) Handler
 
-// Responder sends an interaction callback. *discord.Service satisfies it.
+// Responder sends an interaction callback, and edits the reply after a
+// deferral. *discord.Service satisfies it.
 type Responder interface {
 	RespondInteraction(ctx context.Context, interactionID int64, token string, r discord.InteractionCallbackRequest) error
+	EditOriginalResponse(ctx context.Context, appID int64, token string, m discord.MessageRequest) error
+}
+
+// deferKey is the context key of the deferral of the interaction being
+// handled.
+type deferKey struct{}
+
+// deferral acknowledges one interaction with a "thinking…" reply, at most
+// once.
+type deferral struct {
+	send func() error
+
+	mu   sync.Mutex
+	done bool  // send was called
+	err  error // what it returned
+}
+
+func (d *deferral) do() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.done {
+		d.done, d.err = true, d.send()
+	}
+	return d.err
+}
+
+func (d *deferral) state() (deferred bool, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.done, d.err
+}
+
+// Defer answers the interaction being handled with a public "thinking…"
+// reply, for a handler about to do something that can take longer than
+// Discord's 3 seconds, such as calling the Scrambler. The reply the handler
+// then returns replaces it, within the token's 15 minutes. Calls after the
+// first do nothing. Outside a handler the router runs, such as in a handler's
+// unit test, Defer does nothing and returns nil.
+//
+// After Defer, every reply is public: Discord keeps the visibility the
+// deferral set. So a handler refuses with an ephemeral reply before it
+// defers, and the router's own error reply after a deferral is public.
+func Defer(ctx context.Context) error {
+	d, ok := ctx.Value(deferKey{}).(*deferral)
+	if !ok {
+		return nil
+	}
+	return d.do()
 }
 
 // Router dispatches slash commands by name and subcommand. Register every
@@ -93,27 +147,57 @@ func (r *Router) handle(ctx context.Context, in *discord.Interaction) {
 	key := routeKey(in.Data)
 	log := r.log.With("command", key, "user", in.User.ID, "guild", in.GuildID, "interaction", in.ID)
 
-	var reply *discord.InteractionCallbackRequest
+	d := &deferral{send: func() error {
+		return r.responder.RespondInteraction(ctx, in.ID, in.Token, discord.InteractionCallbackRequest{
+			Type: discord.CallbackDeferredChannelMessage,
+		})
+	}}
+	var (
+		reply  *discord.InteractionCallbackRequest
+		failed bool // reply is the router's own error reply
+	)
 	if h, ok := r.commands[key]; !ok {
 		log.Warn("endpoints: unknown command")
 		reply = ephemeral(embed.UnknownCommand)
 	} else {
 		var err error
-		reply, err = r.run(ctx, h, in)
-		if err == nil && reply == nil {
+		reply, err = r.run(context.WithValue(ctx, deferKey{}, d), h, in)
+		hasReply := reply != nil && reply.Data != nil
+		if err == nil && !hasReply {
 			err = errors.New("endpoints: handler returned no reply")
 		}
 		if err != nil {
-			log.Error("endpoints: command failed", "err", err)
-			reply = ephemeral(embed.CommandFailed)
+			log.Error("endpoints: command failed", "err", err, "replied", hasReply)
+			if !hasReply {
+				reply, failed = ephemeral(embed.CommandFailed), true
+			}
 		}
 	}
 
-	if err := r.responder.RespondInteraction(ctx, in.ID, in.Token, *reply); err != nil {
-		log.Error("endpoints: answer interaction", "err", err)
+	deferred, err := d.state()
+	switch {
+	case !deferred:
+		err = r.responder.RespondInteraction(ctx, in.ID, in.Token, *reply)
+	case err != nil:
+		// Without the deferral the token is most likely spent: nothing more
+		// can be sent.
+		log.Error("endpoints: defer interaction", "err", err)
+		return
+	default:
+		msg := *reply.Data
+		if msg.Flags&discord.MessageFlagEphemeral != 0 {
+			if !failed {
+				log.Warn("endpoints: ephemeral reply after a deferral is shown to everyone")
+			}
+			msg.Flags &^= discord.MessageFlagEphemeral
+		}
+		err = r.responder.EditOriginalResponse(ctx, in.ApplicationID, in.Token, msg)
+	}
+	if err != nil {
+		log.Error("endpoints: answer interaction", "err", err, "deferred", deferred)
 		return
 	}
-	log.Info("endpoints: interaction handled", "took", time.Since(start))
+	log.Info("endpoints: interaction handled", "took", time.Since(start), "deferred", deferred)
 }
 
 // run calls h inside the middleware, turning a panic into an error so the

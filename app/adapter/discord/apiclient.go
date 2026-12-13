@@ -7,8 +7,12 @@ import (
 	"encoding/json/v2"
 	"io"
 	"math"
+	"mime"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
+	"path"
 	"strconv"
 	"time"
 
@@ -139,10 +143,30 @@ func (c *Client) GetGatewayBot(ctx context.Context) (*http.Response, error) {
 }
 
 // CreateInteractionResponse answers an interaction:
-// POST /interactions/{id}/{token}/callback. Discord returns 204.
+// POST /interactions/{id}/{token}/callback. Discord returns 204. A message
+// with Files is sent as a multipart body.
 func (c *Client) CreateInteractionResponse(ctx context.Context, interactionID int64, token string, body InteractionCallbackRequest) (*http.Response, error) {
 	u := apiURL + "/interactions/" + strconv.FormatInt(interactionID, 10) + "/" + url.PathEscape(token) + "/callback"
-	req, err := newJSONRequest(ctx, http.MethodPost, u, body)
+	var files []File
+	if body.Data != nil && len(body.Data.Files) > 0 {
+		data := withAttachments(*body.Data)
+		body.Data, files = &data, data.Files
+	}
+	req, err := newMessageRequest(ctx, http.MethodPost, u, body, files)
+	if err != nil {
+		return nil, err
+	}
+	return c.Do(req)
+}
+
+// EditOriginalInteractionResponse replaces the reply to an interaction, such
+// as the "thinking…" a deferral shows:
+// PATCH /webhooks/{app}/{token}/messages/@original. Discord returns 200 with
+// the message. A message with Files is sent as a multipart body.
+func (c *Client) EditOriginalInteractionResponse(ctx context.Context, appID int64, token string, body MessageRequest) (*http.Response, error) {
+	u := apiURL + "/webhooks/" + strconv.FormatInt(appID, 10) + "/" + url.PathEscape(token) + "/messages/@original"
+	body = withAttachments(body)
+	req, err := newMessageRequest(ctx, http.MethodPatch, u, body, body.Files)
 	if err != nil {
 		return nil, err
 	}
@@ -171,6 +195,67 @@ func (c *Client) BulkOverwriteGuildCommands(ctx context.Context, appID, guildID 
 		return nil, err
 	}
 	return c.Do(req)
+}
+
+// withAttachments returns m with Attachments listing its Files, which Discord
+// needs to match each uploaded file to the message. A message without files
+// is returned as it is.
+func withAttachments(m MessageRequest) MessageRequest {
+	if len(m.Files) == 0 {
+		return m
+	}
+	m.Attachments = make([]AttachmentRequest, len(m.Files))
+	for i, f := range m.Files {
+		m.Attachments[i] = AttachmentRequest{ID: i, Filename: f.Name}
+	}
+	return m
+}
+
+// newMessageRequest returns a request whose body is payload as JSON or, with
+// files, a multipart/form-data body: payload as the payload_json part, then
+// each file as files[n], n being its index. Either body is an in-memory
+// reader, so Do can send it again after a 429.
+func newMessageRequest(ctx context.Context, method, u string, payload any, files []File) (*http.Request, error) {
+	if len(files) == 0 {
+		return newJSONRequest(ctx, method, u, payload)
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	part, err := w.CreatePart(textproto.MIMEHeader{
+		"Content-Disposition": {`form-data; name="payload_json"`},
+		"Content-Type":        {"application/json"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := part.Write(data); err != nil {
+		return nil, err
+	}
+	for i, f := range files {
+		part, err := w.CreatePart(textproto.MIMEHeader{
+			"Content-Disposition": {multipart.FileContentDisposition("files["+strconv.Itoa(i)+"]", f.Name)},
+			"Content-Type":        {cmp.Or(mime.TypeByExtension(path.Ext(f.Name)), "application/octet-stream")},
+		})
+		if err != nil {
+			return nil, err
+		}
+		if _, err := part.Write(f.Data); err != nil {
+			return nil, err
+		}
+	}
+	if err := w.Close(); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(buf.Bytes()))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	return req, nil
 }
 
 // newJSONRequest returns a request with body encoded as JSON. The body is an

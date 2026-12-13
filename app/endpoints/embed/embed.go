@@ -7,4 +7,5 @@ const (
 	ColorBlue  = 0x3498db
 	ColorGreen = 0x2ecc71
 	ColorGold  = 0xf1c40f
+	ColorAzure = 0x0099ff
 )

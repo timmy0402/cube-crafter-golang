@@ -3,6 +3,7 @@ package endpoints
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -178,4 +179,189 @@ func TestRouterCommandRegisteredTwicePanics(t *testing.T) {
 		}
 	}()
 	r.Command("help", h)
+}
+
+// deferredHandler calls Defer, then answers with reply and err.
+func deferredHandler(t *testing.T, reply *discord.InteractionCallbackRequest, err error) Handler {
+	return func(ctx context.Context, _ *discord.Interaction) (*discord.InteractionCallbackRequest, error) {
+		if derr := Defer(ctx); derr != nil {
+			t.Errorf("Defer = %v, want nil", derr)
+		}
+		return reply, err
+	}
+}
+
+// A handler that defers gets a type-5 callback at once, and its reply then
+// replaces the "thinking…", through the application's webhook.
+func TestRouterDefer(t *testing.T) {
+	responder := &fakeResponder{}
+	r := NewRouter(responder, discardLogger())
+	r.Command("scramble", func(ctx context.Context, _ *discord.Interaction) (*discord.InteractionCallbackRequest, error) {
+		if got := responder.order(); len(got) != 0 {
+			t.Errorf("before Defer the router sent %q, want nothing", got)
+		}
+		if err := Defer(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := responder.order(); !slices.Equal(got, []string{"callback 5"}) {
+			t.Errorf("after Defer the router sent %q, want the deferral", got)
+		}
+		return contentReply("R U R' U'"), nil
+	})
+
+	r.HandleEvent(t.Context(), commandEvent(`{"id": "1", "name": "scramble", "type": 1}`))
+
+	if got := responder.order(); !slices.Equal(got, []string{"callback 5", "edit"}) {
+		t.Fatalf("calls = %q, want the deferral then an edit", got)
+	}
+	deferral := responder.onlyReply(t)
+	if deferral.interactionID != 100 || deferral.token != "tok" || deferral.reply.Data != nil {
+		t.Errorf("deferral = %+v, want a bare type 5 to interaction 100", deferral)
+	}
+	edit := responder.onlyEdit(t)
+	if edit.appID != 200 || edit.token != "tok" || edit.msg.Content != "R U R' U'" {
+		t.Errorf("edit = %+v, want the handler's reply through application 200's webhook", edit)
+	}
+}
+
+func TestRouterDeferTwiceSendsOneCallback(t *testing.T) {
+	responder := &fakeResponder{}
+	r := NewRouter(responder, discardLogger())
+	r.Command("scramble", func(ctx context.Context, _ *discord.Interaction) (*discord.InteractionCallbackRequest, error) {
+		_ = Defer(ctx)
+		_ = Defer(ctx)
+		return contentReply("done"), nil
+	})
+
+	r.HandleEvent(t.Context(), commandEvent(`{"id": "1", "name": "scramble", "type": 1}`))
+
+	if got := responder.order(); !slices.Equal(got, []string{"callback 5", "edit"}) {
+		t.Fatalf("calls = %q, want one deferral then an edit", got)
+	}
+}
+
+// After a deferral, the router's error reply is an edit, and public: Discord
+// keeps the visibility the deferral set.
+func TestRouterDeferThenFail(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler func(t *testing.T) Handler
+	}{
+		{"error", func(t *testing.T) Handler { return deferredHandler(t, nil, errors.New("scrambler down")) }},
+		{"no reply", func(t *testing.T) Handler { return deferredHandler(t, nil, nil) }},
+		{"reply without a message", func(t *testing.T) Handler {
+			return deferredHandler(t, &discord.InteractionCallbackRequest{Type: discord.CallbackChannelMessage}, nil)
+		}},
+		{"panic", func(t *testing.T) Handler {
+			return func(ctx context.Context, _ *discord.Interaction) (*discord.InteractionCallbackRequest, error) {
+				_ = Defer(ctx)
+				panic("boom")
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			responder := &fakeResponder{}
+			r := NewRouter(responder, discardLogger())
+			r.Command("scramble", tt.handler(t))
+
+			r.HandleEvent(t.Context(), commandEvent(`{"id": "1", "name": "scramble", "type": 1}`))
+
+			if got := responder.order(); !slices.Equal(got, []string{"callback 5", "edit"}) {
+				t.Fatalf("calls = %q, want the deferral then an edit", got)
+			}
+			msg := responder.onlyEdit(t).msg
+			if msg.Content != embed.CommandFailed || msg.Flags != 0 {
+				t.Errorf("edit = %+v, want %q with no flags", msg, embed.CommandFailed)
+			}
+		})
+	}
+}
+
+// An edit can't make a reply ephemeral, so the flag is dropped rather than
+// sent to Discord.
+func TestRouterDeferThenEphemeralReply(t *testing.T) {
+	responder := &fakeResponder{}
+	r := NewRouter(responder, discardLogger())
+	r.Command("scramble", deferredHandler(t, ephemeral("only for you"), nil))
+
+	r.HandleEvent(t.Context(), commandEvent(`{"id": "1", "name": "scramble", "type": 1}`))
+
+	msg := responder.onlyEdit(t).msg
+	if msg.Content != "only for you" || msg.Flags&discord.MessageFlagEphemeral != 0 {
+		t.Errorf("edit = %+v, want the reply without the ephemeral flag", msg)
+	}
+}
+
+// If the deferral fails, the token is most likely spent, so nothing more is
+// sent.
+func TestRouterDeferFails(t *testing.T) {
+	responder := &fakeResponder{err: errors.New("unknown interaction")}
+	r := NewRouter(responder, discardLogger())
+	var deferErr error
+	r.Command("scramble", func(ctx context.Context, _ *discord.Interaction) (*discord.InteractionCallbackRequest, error) {
+		deferErr = Defer(ctx)
+		return contentReply("done"), nil
+	})
+
+	r.HandleEvent(t.Context(), commandEvent(`{"id": "1", "name": "scramble", "type": 1}`))
+
+	if deferErr == nil {
+		t.Error("Defer = nil, want the callback's error")
+	}
+	if got := responder.order(); !slices.Equal(got, []string{"callback 5"}) {
+		t.Fatalf("calls = %q, want only the failed deferral", got)
+	}
+}
+
+// Outside a handler the router runs, Defer does nothing.
+func TestDeferOutsideRouter(t *testing.T) {
+	if err := Defer(t.Context()); err != nil {
+		t.Errorf("Defer = %v, want nil", err)
+	}
+}
+
+// A handler that answers in time without deferring still gets a plain
+// callback, and no edit.
+func TestRouterWithoutDeferSendsNoEdit(t *testing.T) {
+	responder := &fakeResponder{}
+	r := NewRouter(responder, discardLogger())
+	r.Command("help", func(context.Context, *discord.Interaction) (*discord.InteractionCallbackRequest, error) {
+		return contentReply("help"), nil
+	})
+
+	r.HandleEvent(t.Context(), commandEvent(`{"id": "1", "name": "help", "type": 1}`))
+
+	if got := responder.order(); !slices.Equal(got, []string{"callback 4"}) {
+		t.Fatalf("calls = %q, want one type-4 callback", got)
+	}
+}
+
+// An error that comes with a reply is logged, and the handler's reply is sent
+// instead of the generic one, deferred or not.
+func TestRouterErrorWithReply(t *testing.T) {
+	for _, deferred := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deferred=%v", deferred), func(t *testing.T) {
+			responder := &fakeResponder{}
+			r := NewRouter(responder, discardLogger())
+			r.Command("scramble", func(ctx context.Context, _ *discord.Interaction) (*discord.InteractionCallbackRequest, error) {
+				if deferred {
+					_ = Defer(ctx)
+				}
+				return contentReply("Failed to retrieve scramble."), errors.New("scrambler: 503")
+			})
+
+			r.HandleEvent(t.Context(), commandEvent(`{"id": "1", "name": "scramble", "type": 1}`))
+
+			var got string
+			if deferred {
+				got = responder.onlyEdit(t).msg.Content
+			} else {
+				got = responder.onlyReply(t).reply.Data.Content
+			}
+			if got != "Failed to retrieve scramble." {
+				t.Errorf("sent %q, want the handler's reply", got)
+			}
+		})
+	}
 }

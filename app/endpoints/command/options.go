@@ -7,12 +7,16 @@ import (
 	"cubecrafter/app/domain/puzzle"
 )
 
-// puzzleOption is the optional "puzzle" option, with every puzzle as a choice:
-// its label is the puzzle's name, its value the puzzle's key.
+// puzzleOption is the optional "puzzle" option, with every puzzle as a choice.
 func puzzleOption(description string) discord.CommandOptionRequest {
-	all := puzzle.All()
-	choices := make([]discord.OptionChoiceRequest, len(all))
-	for i, p := range all {
+	return puzzleOptionOf(description, puzzle.All())
+}
+
+// puzzleOptionOf is the optional "puzzle" option with ps as its choices: each
+// one's label is the puzzle's name, its value the puzzle's key.
+func puzzleOptionOf(description string, ps []puzzle.Puzzle) discord.CommandOptionRequest {
+	choices := make([]discord.OptionChoiceRequest, len(ps))
+	for i, p := range ps {
 		choices[i] = discord.OptionChoiceRequest{Name: p.Name(), Value: p.Key()}
 	}
 	return discord.CommandOptionRequest{

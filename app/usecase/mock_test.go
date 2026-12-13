@@ -172,3 +172,27 @@ func show(d *time.Duration) string {
 	}
 	return d.String()
 }
+
+// fakeScrambleSource answers with scramble, scrambles and err, and records
+// what it was asked for.
+type fakeScrambleSource struct {
+	scramble  Scramble
+	scrambles []string
+	err       error
+
+	calls  int
+	puzzle puzzle.Puzzle
+	countN int
+}
+
+func (f *fakeScrambleSource) One(_ context.Context, p puzzle.Puzzle) (Scramble, error) {
+	f.calls++
+	f.puzzle = p
+	return f.scramble, f.err
+}
+
+func (f *fakeScrambleSource) Many(_ context.Context, p puzzle.Puzzle, n int) ([]string, error) {
+	f.calls++
+	f.puzzle, f.countN = p, n
+	return f.scrambles, f.err
+}

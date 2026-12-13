@@ -105,7 +105,7 @@ resume: dial {resume_gateway_url}?v=10&encoding=json, send op 6 Resume {token, s
 When `Run`'s ctx is cancelled (SIGINT/SIGTERM in `cmd/main.go`):
 
 1. New events are dropped: `handlerGroup` is closed, and it refuses to start a handler from then on. Closing and starting share one lock, so no handler can slip in after the wait in step 2 has begun.
-2. Running handlers get up to `ShutdownGrace` (default 10 s) to finish. Connections stay up and keep heartbeating meanwhile.
+2. Running handlers get up to `ShutdownGrace` (default 10 s; `cmd/main.go` sets **20 s**) to finish. Connections stay up and keep heartbeating meanwhile. The bot's 20 s fits Azure Container Apps' 30 s between SIGTERM and SIGKILL with room for step 3, whose writes can take up to 10 s. At 15 s, `cmd/main.go` calls `scrambler.Client.Stop`, so a command still waiting on the Scrambler answers "Failed to retrieve scramble" before the grace ends (see scrambler.md).
 3. Every connection closes with **1000**. This ends the session, so the bot goes offline right away instead of after a timeout.
 4. `Run` returns once every shard has stopped. If Discord closed a shard for good (4004, 4010–4014) at any point during shutdown, `Run` returns that `*CloseError` instead of `nil`.
 

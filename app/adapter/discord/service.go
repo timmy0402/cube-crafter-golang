@@ -40,6 +40,7 @@ type gatewayBotResponse struct {
 const (
 	routeGatewayBot          = "GET /gateway/bot"
 	routeInteractionCallback = "POST /interactions/{id}/{token}/callback"
+	routeEditOriginal        = "PATCH /webhooks/{app}/{token}/messages/@original"
 	routeGlobalCommands      = "PUT /applications/{app}/commands"
 	routeGuildCommands       = "PUT /applications/{app}/guilds/{guild}/commands"
 )
@@ -81,6 +82,19 @@ func (s *Service) RespondInteraction(ctx context.Context, interactionID int64, t
 	}
 	defer resp.Body.Close()
 	return checkStatus(resp, routeInteractionCallback)
+}
+
+// EditOriginalResponse replaces the reply to an interaction with m: after a
+// deferral, this is the answer. An edit can't change whether the reply is
+// ephemeral, so m's Flags may not set MessageFlagEphemeral. It satisfies
+// endpoints.Responder.
+func (s *Service) EditOriginalResponse(ctx context.Context, appID int64, token string, m MessageRequest) error {
+	resp, err := s.client.EditOriginalInteractionResponse(ctx, appID, token, m)
+	if err != nil {
+		return requestError(routeEditOriginal, err)
+	}
+	defer resp.Body.Close()
+	return checkStatus(resp, routeEditOriginal)
 }
 
 // RegisterCommands replaces the application's commands with cmds: in one guild,

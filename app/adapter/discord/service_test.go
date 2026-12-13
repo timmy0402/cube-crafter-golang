@@ -128,3 +128,29 @@ func TestServiceRegisterCommandsErrorStatus(t *testing.T) {
 		t.Fatalf("RegisterCommands = %v, want a 400 error naming the guild route", err)
 	}
 }
+
+func TestServiceEditOriginalResponse(t *testing.T) {
+	srv, last := recordingServer(t, http.StatusOK)
+	if err := NewService(testClient(t, srv, "t")).EditOriginalResponse(t.Context(), 200, "tok", MessageRequest{Content: "hi"}); err != nil {
+		t.Fatalf("EditOriginalResponse = %v, want nil", err)
+	}
+	if got := last(); got.method != http.MethodPatch || got.path != "/api/v10/webhooks/200/tok/messages/@original" {
+		t.Fatalf("request = %s %s, want PATCH of @original", got.method, got.path)
+	}
+}
+
+func TestServiceEditOriginalResponseErrorHidesToken(t *testing.T) {
+	const token = "secret-interaction-token"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"message": "Unknown Webhook", "code": 10015}`, http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	err := NewService(testClient(t, srv, "t")).EditOriginalResponse(t.Context(), 200, token, MessageRequest{Content: "hi"})
+	if err == nil || !strings.Contains(err.Error(), "404") || !strings.Contains(err.Error(), "PATCH /webhooks/{app}/{token}/messages/@original") {
+		t.Fatalf("EditOriginalResponse = %v, want a 404 error naming the route", err)
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatalf("EditOriginalResponse = %v, want the token left out", err)
+	}
+}

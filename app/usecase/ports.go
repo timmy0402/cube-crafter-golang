@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"errors"
 
 	"cubecrafter/app/domain/challenge"
 	"cubecrafter/app/domain/civil"
@@ -87,4 +88,22 @@ type TxFunc func(ctx context.Context, fn func(tx Store) error) error
 // WithTx calls f.
 func (f TxFunc) WithTx(ctx context.Context, fn func(tx Store) error) error {
 	return f(ctx, fn)
+}
+
+// ErrScramblerUnavailable is wrapped by every error a ScrambleSource returns:
+// the Scrambler failed, timed out or answered with something unusable.
+var ErrScramblerUnavailable = errors.New("usecase: the Scrambler is unavailable")
+
+// Scramble is one scramble with its picture.
+type Scramble struct {
+	Text  string // the moves; can span several lines (megaminx)
+	Image string // base64 PNG, as stored in challenge.Daily.Image
+}
+
+// ScrambleSource gives scrambles. Its errors wrap ErrScramblerUnavailable.
+type ScrambleSource interface {
+	// One returns a scramble of p with its picture.
+	One(ctx context.Context, p puzzle.Puzzle) (Scramble, error)
+	// Many returns n scrambles of p, without pictures.
+	Many(ctx context.Context, p puzzle.Puzzle, n int) ([]string, error)
 }

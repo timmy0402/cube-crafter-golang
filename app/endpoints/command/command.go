@@ -25,7 +25,16 @@ type Deps struct {
 	PersonalBests PersonalBests
 	DeleteSolve   DeleteSolve
 	AdjustSolve   AdjustSolve
+	GetScramble   GetScramble
+	GetSessions   GetSessions
+	// ScrambleImage turns a scramble's picture, a base64 PNG from the
+	// Scrambler, into the PNG /scramble sends.
+	ScrambleImage ImagePreparer
 }
+
+// ImagePreparer turns a scramble's picture, a base64 PNG, into the PNG the bot
+// sends. imaging.Prepare is one.
+type ImagePreparer func(b64 string) ([]byte, error)
 
 // The use cases the commands call, as the handlers see them. The types of the
 // same names in app/usecase satisfy them.
@@ -42,6 +51,12 @@ type (
 	AdjustSolve interface {
 		Execute(ctx context.Context, in usecase.AdjustSolveInput) (usecase.AdjustSolveResult, error)
 	}
+	GetScramble interface {
+		Execute(ctx context.Context, p puzzle.Puzzle) (usecase.Scramble, error)
+	}
+	GetSessions interface {
+		Execute(ctx context.Context, p puzzle.Puzzle, n int) ([]string, error)
+	}
 )
 
 // All returns every command the bot has.
@@ -53,6 +68,8 @@ func All(deps Deps) []Command {
 		personalBests(deps.PersonalBests),
 		deleteTime(deps.DeleteSolve),
 		adjustTime(deps.AdjustSolve),
+		scramble(deps.GetScramble, deps.ScrambleImage),
+		sessions(deps.GetSessions),
 	}
 }
 

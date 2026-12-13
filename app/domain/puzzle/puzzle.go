@@ -29,6 +29,17 @@ const (
 // ErrUnknown is returned by Parse for a key that names no puzzle.
 var ErrUnknown = errors.New("puzzle: unknown puzzle")
 
+// Errors CheckSessions returns.
+var (
+	// ErrNoSessions is returned for a puzzle /sessions doesn't offer.
+	ErrNoSessions = errors.New("puzzle: /sessions doesn't offer this puzzle")
+	// ErrTooManyScrambles is returned for more scrambles than one /sessions
+	// gives for the puzzle.
+	ErrTooManyScrambles = errors.New("puzzle: more scrambles than one message holds")
+	// ErrTooFewScrambles is returned for fewer than one scramble.
+	ErrTooFewScrambles = errors.New("puzzle: at least one scramble is needed")
+)
+
 type info struct {
 	key          string // stored in puzzle_type, and the command option value
 	name         string // the label shown in command choices
@@ -97,6 +108,32 @@ func (p Puzzle) IsNxN() bool { return p >= Cube2 && p <= Cube7 }
 // SessionsCap returns the most scrambles one /sessions may give for the
 // puzzle, or 0 if /sessions doesn't offer it.
 func (p Puzzle) SessionsCap() int { return p.info().sessionsCap }
+
+// CheckSessions reports whether one /sessions may give n scrambles of the
+// puzzle: ErrNoSessions if it doesn't offer the puzzle, ErrTooFewScrambles for
+// n below 1, ErrTooManyScrambles for n above SessionsCap.
+func (p Puzzle) CheckSessions(n int) error {
+	limit := p.SessionsCap()
+	switch {
+	case limit == 0:
+		return fmt.Errorf("%w: %v", ErrNoSessions, p)
+	case n < 1:
+		return fmt.Errorf("%w: asked for %d", ErrTooFewScrambles, n)
+	case n > limit:
+		return fmt.Errorf("%w: %v allows %d, asked for %d", ErrTooManyScrambles, p, limit, n)
+	}
+	return nil
+}
+
+// MaxSessionsCap returns the largest SessionsCap of any puzzle: the most
+// scrambles one /sessions can give.
+func MaxSessionsCap() int {
+	most := 0
+	for _, p := range All() {
+		most = max(most, p.SessionsCap())
+	}
+	return most
+}
 
 // String returns the puzzle's key, or "Puzzle(n)" for an invalid Puzzle.
 func (p Puzzle) String() string {

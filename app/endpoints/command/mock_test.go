@@ -4,10 +4,16 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
+	"log/slog"
+	"slices"
+	"sync"
 	"testing"
 
 	"cubecrafter/app/adapter/discord"
+	"cubecrafter/app/adapter/discord/gateway"
 	"cubecrafter/app/domain/puzzle"
+	"cubecrafter/app/endpoints"
 	"cubecrafter/app/usecase"
 )
 
@@ -141,4 +147,92 @@ func (f *fakeAdjustSolve) Execute(_ context.Context, in usecase.AdjustSolveInput
 	f.got = in
 	f.calls++
 	return f.res, f.err
+}
+
+type fakeGetScramble struct {
+	res       usecase.Scramble
+	err       error
+	gotPuzzle puzzle.Puzzle
+}
+
+func (f *fakeGetScramble) Execute(_ context.Context, p puzzle.Puzzle) (usecase.Scramble, error) {
+	f.gotPuzzle = p
+	return f.res, f.err
+}
+
+type fakeGetSessions struct {
+	res       []string
+	err       error
+	gotPuzzle puzzle.Puzzle
+	gotCount  int
+	calls     int
+}
+
+func (f *fakeGetSessions) Execute(_ context.Context, p puzzle.Puzzle, n int) ([]string, error) {
+	f.gotPuzzle, f.gotCount = p, n
+	f.calls++
+	return f.res, f.err
+}
+
+// recordingResponder records what a router sends: in calls, "callback <type>"
+// or "edit", in order.
+type recordingResponder struct {
+	mu        sync.Mutex
+	callbacks []discord.InteractionCallbackRequest
+	edits     []discord.MessageRequest
+	calls     []string
+}
+
+func (r *recordingResponder) RespondInteraction(_ context.Context, _ int64, _ string, cb discord.InteractionCallbackRequest) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.callbacks = append(r.callbacks, cb)
+	r.calls = append(r.calls, fmt.Sprintf("callback %d", cb.Type))
+	return nil
+}
+
+func (r *recordingResponder) EditOriginalResponse(_ context.Context, _ int64, _ string, m discord.MessageRequest) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.edits = append(r.edits, m)
+	r.calls = append(r.calls, "edit")
+	return nil
+}
+
+// route delivers c, with options as Discord sends them (a JSON array), to a
+// router that has only c, and returns what the router sent.
+func route(t *testing.T, c Command, options string) *recordingResponder {
+	t.Helper()
+	rr := &recordingResponder{}
+	r := endpoints.NewRouter(rr, slog.New(slog.DiscardHandler))
+	r.Command(c.Definition.Name, c.Handler)
+	data := fmt.Sprintf(`{
+		"id": "100", "application_id": "200", "type": 2, "token": "tok",
+		"guild_id": "300", "channel_id": "400",
+		"member": {"user": {"id": "%d", "username": %q}},
+		"data": {"id": "1", "name": %q, "type": 1, "options": %s}
+	}`, testUserID, testUsername, c.Definition.Name, options)
+	r.HandleEvent(t.Context(), gateway.Event{Type: "INTERACTION_CREATE", Data: jsontext.Value(data)})
+	return rr
+}
+
+// wantCalls checks the order of what the router sent.
+func (r *recordingResponder) wantCalls(t *testing.T, want ...string) {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !slices.Equal(r.calls, want) {
+		t.Fatalf("router sent %q, want %q", r.calls, want)
+	}
+}
+
+// onlyEdit returns the single edit the router sent.
+func (r *recordingResponder) onlyEdit(t *testing.T) discord.MessageRequest {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.edits) != 1 {
+		t.Fatalf("router sent %d edits, want 1", len(r.edits))
+	}
+	return r.edits[0]
 }

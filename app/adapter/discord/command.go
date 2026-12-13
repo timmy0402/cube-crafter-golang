@@ -42,6 +42,10 @@ type CommandOptionRequest struct {
 	Required    bool                   `json:"required,omitzero"`
 	Choices     []OptionChoiceRequest  `json:"choices,omitempty"` // at most 25
 	Options     []CommandOptionRequest `json:"options,omitempty"`
+	// MinValue and MaxValue bound an integer option. Discord refuses a value
+	// outside them before the bot sees it.
+	MinValue *int `json:"min_value,omitzero"`
+	MaxValue *int `json:"max_value,omitzero"`
 }
 
 // OptionChoiceRequest is one fixed choice for a string, integer or number

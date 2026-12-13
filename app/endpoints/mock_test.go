@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 
@@ -19,18 +20,56 @@ type sentReply struct {
 	reply         discord.InteractionCallbackRequest
 }
 
-// fakeResponder records the callbacks it is asked to send.
+// sentEdit is one edit of an interaction's reply the router sent.
+type sentEdit struct {
+	appID int64
+	token string
+	msg   discord.MessageRequest
+}
+
+// fakeResponder records the callbacks and edits it is asked to send, and in
+// calls their order: "callback <type>" or "edit".
 type fakeResponder struct {
 	mu      sync.Mutex
 	replies []sentReply
-	err     error
+	edits   []sentEdit
+	calls   []string
+	err     error // returned by RespondInteraction
+	editErr error // returned by EditOriginalResponse
 }
 
 func (f *fakeResponder) RespondInteraction(_ context.Context, id int64, token string, r discord.InteractionCallbackRequest) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.replies = append(f.replies, sentReply{id, token, r})
+	f.calls = append(f.calls, fmt.Sprintf("callback %d", r.Type))
 	return f.err
+}
+
+func (f *fakeResponder) EditOriginalResponse(_ context.Context, appID int64, token string, m discord.MessageRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.edits = append(f.edits, sentEdit{appID, token, m})
+	f.calls = append(f.calls, "edit")
+	return f.editErr
+}
+
+// order returns the calls the router made, in order.
+func (f *fakeResponder) order() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
+}
+
+// onlyEdit returns the single edit the router sent, failing otherwise.
+func (f *fakeResponder) onlyEdit(t *testing.T) sentEdit {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.edits) != 1 {
+		t.Fatalf("router sent %d edits, want 1: %+v", len(f.edits), f.edits)
+	}
+	return f.edits[0]
 }
 
 func (f *fakeResponder) sent() []sentReply {

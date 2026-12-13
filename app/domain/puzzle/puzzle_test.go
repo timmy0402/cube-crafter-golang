@@ -87,3 +87,45 @@ func TestInvalidPuzzle(t *testing.T) {
 		t.Errorf("Puzzle(0).String() = %q, want \"Puzzle(0)\"", got)
 	}
 }
+
+func TestCheckSessions(t *testing.T) {
+	tests := []struct {
+		name string
+		p    Puzzle
+		n    int
+		want error // nil for allowed
+	}{
+		{"one", Cube3, 1, nil},
+		{"at the cap", Cube3, 10, nil},
+		{"over the cap", Cube3, 11, ErrTooManyScrambles},
+		{"5x5 at its cap", Cube5, 7, nil},
+		{"5x5 over its cap", Cube5, 8, ErrTooManyScrambles},
+		{"7x7 at its cap", Cube7, 5, nil},
+		{"7x7 over its cap", Cube7, 6, ErrTooManyScrambles},
+		{"zero", Cube2, 0, ErrTooFewScrambles},
+		{"negative", Cube2, -1, ErrTooFewScrambles},
+		{"not offered", Pyraminx, 1, ErrNoSessions},
+		{"not offered, too many too", Megaminx, 50, ErrNoSessions},
+		{"invalid puzzle", 0, 1, ErrNoSessions},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.p.CheckSessions(tt.n)
+			if tt.want == nil {
+				if err != nil {
+					t.Fatalf("CheckSessions(%d) = %v, want nil", tt.n, err)
+				}
+				return
+			}
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("CheckSessions(%d) = %v, want %v", tt.n, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestMaxSessionsCap(t *testing.T) {
+	if got := MaxSessionsCap(); got != 10 {
+		t.Errorf("MaxSessionsCap() = %d, want 10", got)
+	}
+}
