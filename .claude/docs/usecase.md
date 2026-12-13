@@ -1,0 +1,65 @@
+# Use cases (`app/usecase`)
+
+`app/usecase` is the application layer: what a command (or, later, a job) does, written against the ports in `ports.go` and the domain rules, never against an adapter. A use case knows nothing about Discord; the command handler turns its result into a reply. The use cases are built with their commands, so this package grows phase by phase.
+
+Fixed choices:
+- One struct per use case, built with a constructor that takes the ports it needs, and one `Execute` method that returns a plain result (Build Plan 5).
+- Imports: the standard library, `app/domain` and `app/usecase` only. `usecase_test.go` enforces it.
+- A write runs in one transaction, and calls `EnsureUser` first.
+- A refusal is a sentinel error returned from inside the transaction, so nothing it wrote survives.
+- Personal bests are only ever written by `recomputeBests`, from the whole history.
+
+## Files
+
+| File | Contents |
+|---|---|
+| `usecase.go` | Package doc. |
+| `ports.go` | `UserRepo`, `SolveRepo`, `StatsRepo`, `ChallengeRepo`, `ReminderRepo`, `Store`, `TxManager`, `TxFunc`. |
+| `solve.go` | `ErrSolveNotFound`, `ErrNotYourSolve`; `ownedSolve` (a solve and its puzzle, if it is the user's); `recomputeBests` (`AllSolveTimes` → `solve.BestsFrom` → `UpsertUserStat`). |
+| `solve_history.go` | `SolveHistory` (`/time`), `SolveHistoryResult`, `historyLength` (15), `average`. |
+| `personal_bests.go` | `ShowPersonalBests` (`/personal_bests`), `PersonalBestsResult`. |
+| `delete_solve.go` | `DeleteSolve` (`/delete_time`), `DeleteSolveInput`. |
+| `adjust_solve.go` | `AdjustSolve` (`/adjust_time`), `AdjustSolveInput`, `AdjustSolveResult`, `AdjustOp` (`AdjustPlus2`, `AdjustDNF`). |
+
+## The use cases
+
+| Use case | Ports | Tx | Execute |
+|---|---|---|---|
+| `SolveHistory` | `UserRepo`, `SolveRepo` | — | `(ctx, discordID, p) (SolveHistoryResult, error)`. `GetUser`, then `RecentSolveTimes(…, 15)`, then `AverageOf` of 5 and 12 over that list. `Ao5`/`Ao12` are `*solve.Mean`, nil when there are fewer solves. |
+| `ShowPersonalBests` | `UserRepo`, `StatsRepo` | — | `(ctx, discordID, p) (PersonalBestsResult, error)`. `GetUser`, then `GetUserStat`: the stored bests, not recomputed. |
+| `DeleteSolve` | `TxManager` | Yes | `(ctx, DeleteSolveInput) error`. `EnsureUser` → `ownedSolve` → `DeleteSolveTime` → `recomputeBests`. |
+| `AdjustSolve` | `TxManager` | Yes | `(ctx, AdjustSolveInput) (AdjustSolveResult, error)`. `EnsureUser` → `ownedSolve` → `WithPlus2` or `WithDNF` → `UpdateSolveTime` → `recomputeBests`. Returns the solve before and after. |
+
+A read use case reports a user with no row as `Registered: false`, with no error. It never creates the row: only writes do.
+
+## Writes
+
+- **`EnsureUser` comes first** in the transaction. Its upsert locks the user's row until the transaction ends, so one user's writes run one at a time, and the full-history recompute can't miss a solve committed alongside it (see `UserRepo` in `ports.go`).
+- **A refusal rolls everything back.** `ErrSolveNotFound`, `ErrNotYourSolve`, `solve.ErrAlreadyPlus2` and `solve.ErrPlus2OnDNF` are returned from inside `WithTx`. `pgx.BeginFunc` rolls back and returns `fn`'s error as it is, so the handler matches them with `errors.Is`. The rollback includes `EnsureUser`: a user with no row who tries `/delete_time` is told the ID doesn't exist and is left with no row.
+- **The `+2` guards are the domain's.** `AdjustPlus2` calls `Attempt.WithPlus2`, which refuses a second `+2` and a `+2` on a DNF. `AdjustDNF` calls `WithDNF`, which keeps `Raw` and leaves a DNF as it is, so a DNF on a DNF succeeds.
+- **`recomputeBests` runs after the change, in the same transaction.** It is the only path that writes bests, so a write that changes a solve can't leave them stale. `RecordSolve` will call it too.
+- **An unknown `AdjustOp`** is an error from inside the transaction, so nothing is written.
+
+## Adding a use case
+
+1. A file named after the use case, with the struct, a `New…` constructor taking the narrowest ports it needs (or `TxManager` for a write), and `Execute`.
+2. A write: `uc.tx.WithTx(ctx, func(tx Store) error { … })`, `EnsureUser` first, sentinel errors for refusals.
+3. A small interface for it in `app/endpoints/command/command.go` (`Deps`), and the wiring in `cmd/main.go`.
+4. Tests with the fakes below.
+
+## Testing
+
+```sh
+go test ./app/usecase/
+```
+
+No database: every port is a fake (Build Plan 11: assert results and transaction counts, not SQL). The two transaction properties the writes rely on are tested once, against a real PostgreSQL, in the adapter's `TestTxManager`: `fn`'s error comes back for `errors.Is`, and everything the transaction wrote, `EnsureUser`'s row included, is rolled back. A use case with subtler transaction behaviour, such as `RecordSolve` with its `ON CONFLICT` daily entry, may warrant its own database test.
+
+| File | Covers |
+|---|---|
+| `mock_test.go` | `fakeStore`: users, solves and stats in maps; the history sorted newest first as the adapter sorts it; every call recorded in order. It embeds a nil `Store`, so a method the fake doesn't implement panics instead of passing silently. `fakeTx`: counts transactions, and puts the maps back when `fn` fails, as a rollback does. Helpers `secs`, `start`, `addUser`, `addSolve`, `show`. |
+| `solve_history_test.go` | No user row; 0, 4, 5, 12 and 16 solves: at most 15 shown, newest first, averages appear at 5 and 12 and come from the latest solves; another puzzle's solves never shown; a DNF average. |
+| `personal_bests_test.go` | No user row; no stats row (every best nil); the stored bests returned as they are, with no recompute. |
+| `delete_solve_test.go` | Deleting the best single lowers it to the next one, in one transaction, `EnsureUser` first, the name refreshed; deleting the last solve stores all-nil bests; not found and someone else's solve: nothing written, the new user row rolled back. |
+| `adjust_solve_test.go` | `+2` and DNF on a finished solve, DNF on a `+2` and on a DNF: `Raw` kept, bests recomputed, one transaction; a second `+2`, a `+2` on a DNF, not found and someone else's: nothing written; an unknown `AdjustOp`. |
+| `usecase_test.go` | The import guard. |

@@ -234,4 +234,5 @@ Test files that load zones import `time/tzdata`.
 - Which day's entry the reminder dispatcher checks before sending: the user's local date, as before, or the UTC challenge date. Build Plan 14.11.
 - A cache of loaded time zones, if `LoadLocation` for every active reminder every minute ever shows up in a profile.
 - New-PB flags for the solve embed: compare `PersonalBests` before and after a write. This comes with `RecordSolve`.
-- Formatting a time for display (`12.34s`, `DNF`). It belongs with the embeds when the solve commands are built.
+
+Formatting a time for display (`12.34s`, `DNF`) isn't domain logic: it is `embed.Seconds` and `embed.Mean` in `app/endpoints/embed/solve.go`.

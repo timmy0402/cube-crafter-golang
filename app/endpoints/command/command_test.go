@@ -37,6 +37,45 @@ func TestAllDefinitionsAreValid(t *testing.T) {
 			t.Errorf("%q: defined twice", d.Name)
 		}
 		seen[d.Name] = true
+		checkOptions(t, d.Name, d.Options)
+	}
+}
+
+// checkOptions checks a command's options against Discord's rules: at most 25,
+// valid lowercase unique names, a description of 1-100 characters, required
+// options before optional ones, and at most 25 choices with 1-100 character
+// labels.
+func checkOptions(t *testing.T, command string, opts []discord.CommandOptionRequest) {
+	t.Helper()
+	if len(opts) > 25 {
+		t.Errorf("%q: %d options, want at most 25", command, len(opts))
+	}
+	seen := make(map[string]bool)
+	optional := false
+	for _, o := range opts {
+		where := command + " " + o.Name
+		if !commandName.MatchString(o.Name) || o.Name != strings.ToLower(o.Name) {
+			t.Errorf("%q: not a valid lowercase option name", where)
+		}
+		if seen[o.Name] {
+			t.Errorf("%q: option defined twice", where)
+		}
+		seen[o.Name] = true
+		if n := utf8.RuneCountInString(o.Description); n < 1 || n > 100 {
+			t.Errorf("%q: description is %d characters, want 1-100", where, n)
+		}
+		if o.Required && optional {
+			t.Errorf("%q: required option after an optional one", where)
+		}
+		optional = optional || !o.Required
+		if len(o.Choices) > 25 {
+			t.Errorf("%q: %d choices, want at most 25", where, len(o.Choices))
+		}
+		for _, c := range o.Choices {
+			if n := utf8.RuneCountInString(c.Name); n < 1 || n > 100 {
+				t.Errorf("%q: choice label %q is %d characters, want 1-100", where, c.Name, n)
+			}
+		}
 	}
 }
 

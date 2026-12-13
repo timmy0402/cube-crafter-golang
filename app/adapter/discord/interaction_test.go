@@ -84,6 +84,51 @@ func TestDecodeInteractionSubcommandOptions(t *testing.T) {
 	}
 }
 
+func TestCommandDataOptions(t *testing.T) {
+	top := CommandData{Name: "adjust_time", Options: []CommandOption{
+		{Name: "timeid", Type: OptionInteger, Value: jsontext.Value(`42`)},
+		{Name: "operation", Type: OptionString, Value: jsontext.Value(`"plus2"`)},
+	}}
+	sub := CommandData{Name: "reminder", Options: []CommandOption{
+		{Name: "set", Type: OptionSubCommand, Options: []CommandOption{
+			{Name: "time", Type: OptionString, Value: jsontext.Value(`"07:30"`)},
+		}},
+	}}
+
+	if v, ok, err := top.IntOption("timeid"); err != nil || !ok || v != 42 {
+		t.Errorf("IntOption(timeid) = %d, %v, %v; want 42, true, nil", v, ok, err)
+	}
+	if v, ok, err := top.StringOption("operation"); err != nil || !ok || v != "plus2" {
+		t.Errorf("StringOption(operation) = %q, %v, %v; want plus2, true, nil", v, ok, err)
+	}
+	if v, ok, err := sub.StringOption("time"); err != nil || !ok || v != "07:30" {
+		t.Errorf("StringOption(time) under a subcommand = %q, %v, %v; want 07:30, true, nil", v, ok, err)
+	}
+	if _, ok, err := top.StringOption("puzzle"); err != nil || ok {
+		t.Errorf("StringOption(puzzle), left out = %v, %v; want false, nil", ok, err)
+	}
+	if _, ok, err := (CommandData{}).IntOption("timeid"); err != nil || ok {
+		t.Errorf("IntOption on a command with no options = %v, %v; want false, nil", ok, err)
+	}
+}
+
+func TestCommandDataOptionWrongType(t *testing.T) {
+	d := CommandData{Options: []CommandOption{
+		{Name: "timeid", Type: OptionInteger, Value: jsontext.Value(`"42"`)},
+		{Name: "operation", Type: OptionString, Value: jsontext.Value(`7`)},
+		{Name: "big", Type: OptionNumber, Value: jsontext.Value(`1.5`)},
+	}}
+	if _, _, err := d.IntOption("timeid"); err == nil {
+		t.Error("IntOption on a JSON string = nil error, want one")
+	}
+	if _, _, err := d.StringOption("operation"); err == nil {
+		t.Error("StringOption on a JSON number = nil error, want one")
+	}
+	if _, _, err := d.IntOption("big"); err == nil {
+		t.Error("IntOption on 1.5 = nil error, want one")
+	}
+}
+
 func TestDecodeInteractionErrors(t *testing.T) {
 	tests := []struct {
 		name string

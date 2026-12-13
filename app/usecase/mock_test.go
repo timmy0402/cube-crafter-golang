@@ -1,0 +1,174 @@
+package usecase
+
+import (
+	"cmp"
+	"context"
+	"maps"
+	"math"
+	"slices"
+	"time"
+
+	"cubecrafter/app/domain/puzzle"
+	"cubecrafter/app/domain/solve"
+	"cubecrafter/app/domain/user"
+)
+
+// secs turns seconds into a Duration of whole centiseconds, so a test can write
+// 10.50 without float error reaching the result.
+func secs(s float64) time.Duration {
+	return time.Duration(math.Round(s*100)) * solve.Centisecond
+}
+
+// start is the time solves are dated from: a solve with ID n was done n
+// minutes after it, so a later solve is always newer.
+var start = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+type storedSolve struct {
+	userID  int64
+	puzzle  puzzle.Puzzle
+	attempt solve.Attempt
+}
+
+type statKey struct {
+	userID int64
+	puzzle puzzle.Puzzle
+}
+
+// fakeStore is an in-memory Store. It implements only the methods the solve
+// use cases call: the embedded Store is nil, so any other method panics.
+type fakeStore struct {
+	Store
+
+	users  map[int64]user.User // by Discord ID
+	solves map[int64]storedSolve
+	stats  map[statKey]solve.PersonalBests
+	nextID int64    // the next user_id or time_id handed out
+	calls  []string // every method called, in order; kept on a rollback
+}
+
+func newFakeStore() *fakeStore {
+	return &fakeStore{
+		users:  make(map[int64]user.User),
+		solves: make(map[int64]storedSolve),
+		stats:  make(map[statKey]solve.PersonalBests),
+		nextID: 1,
+	}
+}
+
+// addUser stores a user and returns it.
+func (s *fakeStore) addUser(discordID int64, name string) user.User {
+	u := user.User{ID: s.nextID, DiscordID: discordID, Name: name}
+	s.nextID++
+	s.users[discordID] = u
+	return u
+}
+
+// addSolve stores a solve of p by userID, newer than every solve added before
+// it, and returns its time ID.
+func (s *fakeStore) addSolve(userID int64, p puzzle.Puzzle, raw float64, pen solve.Penalty) int64 {
+	id := s.nextID
+	s.nextID++
+	a := solve.Attempt{ID: id, Raw: secs(raw), Penalty: pen, At: start.Add(time.Duration(id) * time.Minute)}
+	s.solves[id] = storedSolve{userID: userID, puzzle: p, attempt: a}
+	return id
+}
+
+func (s *fakeStore) GetUser(_ context.Context, discordID int64) (user.User, bool, error) {
+	s.calls = append(s.calls, "GetUser")
+	u, ok := s.users[discordID]
+	return u, ok, nil
+}
+
+func (s *fakeStore) EnsureUser(_ context.Context, discordID int64, username string) (user.User, error) {
+	s.calls = append(s.calls, "EnsureUser")
+	u, ok := s.users[discordID]
+	if !ok {
+		return s.addUser(discordID, username), nil
+	}
+	u.Name = username
+	s.users[discordID] = u
+	return u, nil
+}
+
+// history returns the user's solves of p, newest first, as the adapter orders
+// them: solve_at DESC, time_id DESC.
+func (s *fakeStore) history(userID int64, p puzzle.Puzzle) []solve.Attempt {
+	var out []solve.Attempt
+	for _, r := range s.solves {
+		if r.userID == userID && r.puzzle == p {
+			out = append(out, r.attempt)
+		}
+	}
+	slices.SortFunc(out, func(a, b solve.Attempt) int {
+		return cmp.Or(b.At.Compare(a.At), cmp.Compare(b.ID, a.ID))
+	})
+	return out
+}
+
+func (s *fakeStore) RecentSolveTimes(_ context.Context, userID int64, p puzzle.Puzzle, limit int) ([]solve.Attempt, error) {
+	s.calls = append(s.calls, "RecentSolveTimes")
+	h := s.history(userID, p)
+	return h[:min(limit, len(h))], nil
+}
+
+func (s *fakeStore) AllSolveTimes(_ context.Context, userID int64, p puzzle.Puzzle) ([]solve.Attempt, error) {
+	s.calls = append(s.calls, "AllSolveTimes")
+	return s.history(userID, p), nil
+}
+
+func (s *fakeStore) GetSolveTime(_ context.Context, timeID int64) (solve.Attempt, int64, puzzle.Puzzle, bool, error) {
+	s.calls = append(s.calls, "GetSolveTime")
+	r, ok := s.solves[timeID]
+	return r.attempt, r.userID, r.puzzle, ok, nil
+}
+
+func (s *fakeStore) UpdateSolveTime(_ context.Context, timeID int64, a solve.Attempt) error {
+	s.calls = append(s.calls, "UpdateSolveTime")
+	r := s.solves[timeID]
+	r.attempt.Raw, r.attempt.Penalty = a.Raw, a.Penalty
+	s.solves[timeID] = r
+	return nil
+}
+
+func (s *fakeStore) DeleteSolveTime(_ context.Context, timeID int64) error {
+	s.calls = append(s.calls, "DeleteSolveTime")
+	delete(s.solves, timeID)
+	return nil
+}
+
+func (s *fakeStore) GetUserStat(_ context.Context, userID int64, p puzzle.Puzzle) (solve.PersonalBests, error) {
+	s.calls = append(s.calls, "GetUserStat")
+	return s.stats[statKey{userID, p}], nil
+}
+
+func (s *fakeStore) UpsertUserStat(_ context.Context, userID int64, p puzzle.Puzzle, b solve.PersonalBests) error {
+	s.calls = append(s.calls, "UpsertUserStat")
+	s.stats[statKey{userID, p}] = b
+	return nil
+}
+
+// fakeTx runs fn on the store and counts the transactions. When fn fails it
+// puts the store's rows back as they were, as a rollback would.
+type fakeTx struct {
+	store *fakeStore
+	count int
+}
+
+func (f *fakeTx) WithTx(_ context.Context, fn func(tx Store) error) error {
+	f.count++
+	s := f.store
+	users, solves, stats, nextID := maps.Clone(s.users), maps.Clone(s.solves), maps.Clone(s.stats), s.nextID
+	if err := fn(s); err != nil {
+		s.users, s.solves, s.stats, s.nextID = users, solves, stats, nextID
+		return err
+	}
+	return nil
+}
+
+// show prints a best for a test message: its duration, or "nil".
+func show(d *time.Duration) string {
+	if d == nil {
+		return "nil"
+	}
+	return d.String()
+}

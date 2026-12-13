@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // decodeOpts keeps a single malformed corner of a payload from discarding the
@@ -61,6 +62,36 @@ type CommandOption struct {
 	Type    OptionType
 	Value   jsontext.Value // a JSON string, number or boolean, undecoded
 	Options []CommandOption
+}
+
+// StringOption returns the value of the string option called name. ok is false
+// when the user left it out. It fails if the value isn't a JSON string.
+func (d CommandData) StringOption(name string) (v string, ok bool, err error) {
+	return d.option[string](name)
+}
+
+// IntOption returns the value of the integer option called name. ok is false
+// when the user left it out. It fails if the value isn't a JSON integer.
+func (d CommandData) IntOption(name string) (v int64, ok bool, err error) {
+	return d.option[int64](name)
+}
+
+// option decodes the value of the option called name. It searches the options
+// of the subcommand that was used, if there is one, and otherwise those of the
+// command. A subcommand is always the only option at its level.
+func (d CommandData) option[T any](name string) (v T, ok bool, err error) {
+	opts := d.Options
+	for len(opts) == 1 && (opts[0].Type == OptionSubCommandGroup || opts[0].Type == OptionSubCommand) {
+		opts = opts[0].Options
+	}
+	i := slices.IndexFunc(opts, func(o CommandOption) bool { return o.Name == name })
+	if i < 0 {
+		return v, false, nil
+	}
+	if err := json.Unmarshal(opts[i].Value, &v); err != nil {
+		return v, false, fmt.Errorf("discord: option %s: %w", name, err)
+	}
+	return v, true, nil
 }
 
 // interactionCreateResponse is the "d" of an INTERACTION_CREATE dispatch.

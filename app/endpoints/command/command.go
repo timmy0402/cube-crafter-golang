@@ -3,8 +3,12 @@
 package command
 
 import (
+	"context"
+
 	"cubecrafter/app/adapter/discord"
+	"cubecrafter/app/domain/puzzle"
 	"cubecrafter/app/endpoints"
+	"cubecrafter/app/usecase"
 )
 
 // Command is a slash command's definition, as registered with Discord, and
@@ -16,14 +20,39 @@ type Command struct {
 
 // Deps is what the handlers need from the rest of the bot.
 type Deps struct {
-	AppID int64 // the bot's application ID, for the invite link
+	AppID         int64 // the bot's application ID, for the invite link
+	SolveHistory  SolveHistory
+	PersonalBests PersonalBests
+	DeleteSolve   DeleteSolve
+	AdjustSolve   AdjustSolve
 }
+
+// The use cases the commands call, as the handlers see them. The types of the
+// same names in app/usecase satisfy them.
+type (
+	SolveHistory interface {
+		Execute(ctx context.Context, discordID int64, p puzzle.Puzzle) (usecase.SolveHistoryResult, error)
+	}
+	PersonalBests interface {
+		Execute(ctx context.Context, discordID int64, p puzzle.Puzzle) (usecase.PersonalBestsResult, error)
+	}
+	DeleteSolve interface {
+		Execute(ctx context.Context, in usecase.DeleteSolveInput) error
+	}
+	AdjustSolve interface {
+		Execute(ctx context.Context, in usecase.AdjustSolveInput) (usecase.AdjustSolveResult, error)
+	}
+)
 
 // All returns every command the bot has.
 func All(deps Deps) []Command {
 	return []Command{
 		help(),
 		invite(deps.AppID),
+		solveTimes(deps.SolveHistory),
+		personalBests(deps.PersonalBests),
+		deleteTime(deps.DeleteSolve),
+		adjustTime(deps.AdjustSolve),
 	}
 }
 
@@ -41,5 +70,22 @@ func embedReply(e discord.EmbedRequest) *discord.InteractionCallbackRequest {
 	return &discord.InteractionCallbackRequest{
 		Type: discord.CallbackChannelMessage,
 		Data: &discord.MessageRequest{Embeds: []discord.EmbedRequest{e}},
+	}
+}
+
+// textReply is a public reply with a line of text.
+func textReply(content string) *discord.InteractionCallbackRequest {
+	return &discord.InteractionCallbackRequest{
+		Type: discord.CallbackChannelMessage,
+		Data: &discord.MessageRequest{Content: content},
+	}
+}
+
+// ephemeralReply is a line of text only the user who used the command sees:
+// a refusal, or the answer to a command that found nothing to show.
+func ephemeralReply(content string) *discord.InteractionCallbackRequest {
+	return &discord.InteractionCallbackRequest{
+		Type: discord.CallbackChannelMessage,
+		Data: &discord.MessageRequest{Content: content, Flags: discord.MessageFlagEphemeral},
 	}
 }

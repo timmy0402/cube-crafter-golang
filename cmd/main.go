@@ -16,6 +16,7 @@ import (
 	"cubecrafter/app/endpoints"
 	"cubecrafter/app/endpoints/command"
 	platformconfig "cubecrafter/app/platform/config"
+	"cubecrafter/app/usecase"
 )
 
 func main() {
@@ -64,7 +65,14 @@ func run(logger *slog.Logger) error {
 
 	// Commands are registered on every start.
 	// A dev guild gets them at once; without one they are registered globally.
-	commands := command.All(command.Deps{AppID: appID})
+	txm := db.TxManager()
+	commands := command.All(command.Deps{
+		AppID:         appID,
+		SolveHistory:  usecase.NewSolveHistory(db, db),
+		PersonalBests: usecase.NewShowPersonalBests(db, db),
+		DeleteSolve:   usecase.NewDeleteSolve(txm),
+		AdjustSolve:   usecase.NewAdjustSolve(txm),
+	})
 	if err := discordService.RegisterCommands(ctx, appID, devGuildID, command.Definitions(commands)); err != nil {
 		return fmt.Errorf("register commands: %w", err)
 	}
