@@ -1,0 +1,20 @@
+# Secrets and private data: never send them to a build. Without this line,
+# COPY . . would put the bot token into the build stage and its cache.
+**/config.yaml
+**/parity-report.csv
+
+# Not needed to build
+.git
+.github
+.idea
+.vscode
+.claude
+Dockerfile
+.dockerignore
+*.exe
+*.exe~
+*.test
+*.out
+coverage.*
+*.coverprofile
+profile.cov

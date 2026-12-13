@@ -23,6 +23,8 @@ go build ./...
 go test ./...
 go test ./app/endpoints -run TestRouteKey   # single test (pattern)
 go vet ./...
+go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...   # the version CI runs
+docker build -t cubecrafter .    # the image: the bot and migrate (see CI and image)
 ```
 
 Slash commands are registered every time the bot starts, as the Python bot does: a bulk overwrite with `command.All`. With `discord.dev_guild_id` set they go to that server and update at once; empty registers them globally, which only production should do. Testing uses a separate test bot application. Never start the bot on the production application before cutover: the overwrite would replace the Python bot's live commands.
@@ -75,7 +77,15 @@ app/platform/            config/, log/, scheduler/, shutdown/
   TEST_DATABASE_URL='postgres://postgres:dev@localhost:5432/cubecrafter?sslmode=disable' go test ./...
   ```
   Each of the two packages holds the advisory lock `testDBLock` for its whole run, so `go test ./...` runs them one after the other instead of truncating each other's tables. A new package with database tests takes the same lock in its `TestMain`. `cmd/migratedata`'s tests use an in-memory fake source, so they need no SQL Server.
-  `-race` needs cgo, which the Windows dev machine doesn't have enabled.
+  `-race` needs cgo. The Windows dev machine has it: gcc from `C:\msys64\ucrt64\bin` is on `PATH` and `CGO_ENABLED=1`.
+
+## CI and image
+
+- `.github/workflows/ci.yml` runs on every push and pull request to `main`: `gofmt`, `go mod tidy -diff`, `go vet`, staticcheck (pinned in the workflow, not in `go.mod`), and `go test -race -count=1 -v ./...` against a PostgreSQL 18 service container. A step after the tests fails if any test was skipped: a skip means the database tests didn't run. A test that skips on purpose would need that step changed. A second job builds the image and checks that both binaries start.
+- There is no deploy or image-push workflow, on purpose: the Go bot must not deploy before cutover. The Python repo's workflow deploys to the production Container App on every push to its `main`.
+- `Dockerfile`: `golang:1.27` builds `cmd` and `cmd/migrate` with `CGO_ENABLED=0` into `/usr/local/bin`, on `gcr.io/distroless/static:nonroot` (uid 65532, CA certificates and zone files, no shell). The working directory is `/config`, where `config.yaml` is mounted. A volume mounted there hides the folder's contents, so nothing else goes in it. `cmd/migratedata` isn't in the image, which keeps the SQL Server driver out. Run migrations from the same image with `--entrypoint /usr/local/bin/migrate … up`.
+- `.dockerignore` keeps `config.yaml` (and `parity-report.csv`) out of the build context. Without it, `COPY . .` would put the bot token into the build stage.
+- From Git Bash, set `MSYS_NO_PATHCONV=1` before `docker run --entrypoint /usr/local/bin/…`, or the path is rewritten to a Windows one.
 
 ## Config
 

@@ -1,0 +1,113 @@
+name: CI
+
+# Checks only: nothing here deploys or pushes an image. The Go bot must not
+# deploy before cutover.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: dev
+          POSTGRES_DB: cubecrafter_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d cubecrafter_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # A throwaway database: the repository tests revert every migration and
+      # truncate every table.
+      TEST_DATABASE_URL: postgres://postgres:dev@localhost:5432/cubecrafter_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Format
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Not gofmt-formatted:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Tidy
+        run: go mod tidy -diff
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
+
+      # The import guards (app/domain/domain_test.go, app/usecase/usecase_test.go)
+      # are ordinary tests, so they run here too.
+      - name: Test
+        shell: bash # pipefail, so a failed test fails the step through tee
+        run: go test -race -count=1 -v ./... | tee test.log
+
+      # The database tests skip without TEST_DATABASE_URL. A skip here means
+      # they didn't run, which must not pass as green.
+      - name: No skipped tests
+        run: |
+          if grep -- '--- SKIP' test.log; then
+            echo "Tests were skipped: the database tests need TEST_DATABASE_URL."
+            exit 1
+          fi
+
+  image:
+    name: Build image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        run: docker build -t cubecrafter:ci .
+
+      # No config is mounted, so the bot must start and then stop at "load
+      # config". That proves the static binary runs on the distroless base.
+      - name: Bot starts
+        shell: bash
+        run: |
+          if out=$(docker run --rm cubecrafter:ci 2>&1); then
+            echo "$out"
+            echo "The bot ran without a config."
+            exit 1
+          fi
+          echo "$out"
+          grep -q 'load config' <<<"$out"
+
+      - name: Migrate is in the image
+        shell: bash
+        run: |
+          if out=$(docker run --rm --entrypoint /usr/local/bin/migrate cubecrafter:ci 2>&1); then
+            echo "$out"
+            echo "migrate ran without a direction."
+            exit 1
+          fi
+          echo "$out"
+          grep -q 'usage:' <<<"$out"

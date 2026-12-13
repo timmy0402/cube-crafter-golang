@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata" // zone rules for reminders, used when the image has no zone files
 
 	"cubecrafter/app/adapter/discord"
 	"cubecrafter/app/adapter/discord/gateway"

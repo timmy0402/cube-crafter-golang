@@ -158,7 +158,7 @@ func DecodeInteraction(data jsontext.Value) (Interaction, error) {
 		Token:         r.Token,
 		GuildID:       r.GuildID,
 		ChannelID:     r.ChannelID,
-		User:          User{ID: u.ID, Username: u.Username, GlobalName: u.GlobalName},
+		User:          User(u),
 		Locale:        r.Locale,
 		Data: CommandData{
 			ID:      r.Data.ID,
