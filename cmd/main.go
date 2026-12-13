@@ -29,10 +29,11 @@ const (
 	// the signal. The gateway then closes each shard, which can take up to its
 	// 10 s write timeout, so the whole shutdown stays inside the 30 s.
 	shutdownGrace = 20 * time.Second
-	// scramblerCutoff is when Scrambler calls still waiting are cut short
-	// (scrambler.Client.Stop). Their commands then answer "Failed to retrieve
-	// scramble" in place of "thinking…", before shutdownGrace ends.
-	scramblerCutoff = 15 * time.Second
+	// callCutoff is when calls to the Scrambler and member-list fetches still
+	// waiting are cut short (scrambler.Client.Stop, discord.MemberCache.Stop).
+	// Their commands then answer with an error in place of "thinking…", before
+	// shutdownGrace ends.
+	callCutoff = 15 * time.Second
 )
 
 // memberCacheTTL is how long a server's member list is kept for /leaderboard.
@@ -87,10 +88,12 @@ func run(logger *slog.Logger) error {
 	// A dev guild gets them at once; without one they are registered globally.
 	txm := db.TxManager()
 	scrambles := scrambler.NewClient(&http.Client{Timeout: scrambler.Timeout})
+	members := discord.NewMemberCache(discordService, memberCacheTTL)
 	context.AfterFunc(ctx, func() {
-		time.AfterFunc(scramblerCutoff, func() {
-			logger.Info("scrambler: cutting short calls still running, for shutdown")
+		time.AfterFunc(callCutoff, func() {
+			logger.Info("cutting short Scrambler calls and member-list fetches still running, for shutdown")
 			scrambles.Stop()
+			members.Stop()
 		})
 	})
 	commands := command.All(command.Deps{
@@ -101,8 +104,7 @@ func run(logger *slog.Logger) error {
 		AdjustSolve:   usecase.NewAdjustSolve(txm),
 		GetScramble:   usecase.NewGetScramble(scrambles),
 		GetSessions:   usecase.NewGetSessions(scrambles),
-		Leaderboard: usecase.NewLeaderboard(
-			discord.NewMemberCache(discordService, memberCacheTTL), db, usecase.ClockFunc(time.Now)),
+		Leaderboard:   usecase.NewLeaderboard(members, db, usecase.ClockFunc(time.Now)),
 		ScrambleImage: imaging.Prepare,
 	})
 	if err := discordService.RegisterCommands(ctx, appID, devGuildID, command.Definitions(commands)); err != nil {

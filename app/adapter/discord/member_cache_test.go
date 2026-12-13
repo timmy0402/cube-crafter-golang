@@ -140,8 +140,9 @@ func TestMemberCacheConcurrentCallersFetchOnce(t *testing.T) {
 	}
 }
 
-// Adding a guild removes the entries that have expired or never filled, so
-// the cache only holds guilds asked for within the TTL.
+// Adding a guild that isn't in the cache removes the entries that have
+// expired or never filled. Until then an expired entry stays, but it is
+// fetched again before it is used.
 func TestMemberCacheRemovesStaleEntries(t *testing.T) {
 	src := clubSource()
 	c, advance := newTestCache(src)
@@ -163,5 +164,88 @@ func TestMemberCacheRemovesStaleEntries(t *testing.T) {
 	defer c.mu.Unlock()
 	if len(c.guilds) != 1 || c.guilds[2] == nil {
 		t.Errorf("cache holds guilds %v, want only 2", slices.Sorted(maps.Keys(c.guilds)))
+	}
+}
+
+// A fetch in progress, whether the first one or a refresh after the TTL,
+// keeps its entry when another guild is added. The next caller for its guild
+// then gets that fetch's result instead of starting a second fetch.
+func TestMemberCacheKeepsEntryBeingFetched(t *testing.T) {
+	for _, refresh := range []bool{false, true} {
+		name := "first fetch"
+		if refresh {
+			name = "refresh"
+		}
+		t.Run(name, func(t *testing.T) {
+			src := clubSource()
+			c, advance := newTestCache(src)
+			if refresh {
+				if _, err := c.GuildMembers(t.Context(), 1); err != nil {
+					t.Fatal(err)
+				}
+				advance(testTTL)
+			}
+			_, before := src.calls()
+			src.gate, src.gateGuild = make(chan struct{}), 1
+			src.entered = make(chan struct{}, 2) // room for a second fetch, should one start
+
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				if _, err := c.GuildMembers(t.Context(), 1); err != nil {
+					t.Error(err)
+				}
+			})
+			// Guild 1 is being fetched. Adding guild 2 now sweeps the map.
+			<-src.entered
+			if _, err := c.GuildMembers(t.Context(), 2); err != nil {
+				t.Fatal(err)
+			}
+			close(src.gate)
+			wg.Wait()
+
+			g, err := c.GuildMembers(t.Context(), 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantGuild(t, g, "Cube Club", 10, 20, 30)
+			if _, ids := src.calls(); ids-before != 2 {
+				t.Errorf("fetched members %d times, want 2: guild 1 once and guild 2 once", ids-before)
+			}
+		})
+	}
+}
+
+// Stop cuts a fetch in flight short and refuses later fetches, each with an
+// error wrapping ErrMemberCacheStopped, so the command can still answer before
+// shutdown ends.
+func TestMemberCacheStop(t *testing.T) {
+	src := clubSource()
+	src.gate = make(chan struct{}) // closed only at cleanup: the fetch ends when its context does
+	src.entered = make(chan struct{}, 1)
+	t.Cleanup(func() { close(src.gate) })
+	c, _ := newTestCache(src)
+
+	errc := make(chan error, 1)
+	go func() {
+		_, err := c.GuildMembers(t.Context(), 1)
+		errc <- err
+	}()
+	<-src.entered
+	c.Stop()
+	select {
+	case err := <-errc:
+		if !errors.Is(err, ErrMemberCacheStopped) {
+			t.Fatalf("fetch in flight = %v, want ErrMemberCacheStopped", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop didn't cut the fetch in flight short")
+	}
+
+	names, ids := src.calls()
+	if _, err := c.GuildMembers(t.Context(), 2); !errors.Is(err, ErrMemberCacheStopped) {
+		t.Errorf("fetch after Stop = %v, want ErrMemberCacheStopped", err)
+	}
+	if n, i := src.calls(); n != names || i != ids {
+		t.Errorf("a fetch after Stop reached the source (%d name and %d member calls)", n-names, i-ids)
 	}
 }

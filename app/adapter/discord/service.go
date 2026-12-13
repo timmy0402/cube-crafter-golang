@@ -140,7 +140,7 @@ func (s *Service) RegisterCommands(ctx context.Context, appID, guildID int64, cm
 // included. It pages through GET /guilds/{guild}/members, 1,000 members a
 // call, each page starting after the highest user ID of the one before, until
 // a page comes back short. It needs the Server Members intent enabled on the
-// application: without it Discord answers 403.
+// application; without it Discord refuses the call.
 func (s *Service) GuildMemberIDs(ctx context.Context, guildID int64) ([]int64, error) {
 	var (
 		ids   []int64

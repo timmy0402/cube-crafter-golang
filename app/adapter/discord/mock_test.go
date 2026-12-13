@@ -104,11 +104,14 @@ func memberServer(t *testing.T, ids []int64) (*httptest.Server, func() []url.Val
 
 // fakeGuildSource is a GuildSource that answers from names and ids, or with
 // err, and counts its calls. When gate is set, GuildMemberIDs signals entered
-// and then waits for gate to close.
+// and then waits for gate to close, or for its context to end. gateGuild,
+// when not 0, limits the gate to that guild. Set the gate before starting any
+// call.
 type fakeGuildSource struct {
-	names map[int64]string
-	ids   map[int64][]int64
-	gate  chan struct{}
+	names     map[int64]string
+	ids       map[int64][]int64
+	gate      chan struct{}
+	gateGuild int64
 
 	mu        sync.Mutex
 	err       error
@@ -124,14 +127,18 @@ func (f *fakeGuildSource) GuildName(_ context.Context, guildID int64) (string, e
 	return f.names[guildID], f.err
 }
 
-func (f *fakeGuildSource) GuildMemberIDs(_ context.Context, guildID int64) ([]int64, error) {
+func (f *fakeGuildSource) GuildMemberIDs(ctx context.Context, guildID int64) ([]int64, error) {
 	f.mu.Lock()
 	f.idCalls++
 	err := f.err
 	f.mu.Unlock()
-	if f.gate != nil {
+	if f.gate != nil && (f.gateGuild == 0 || f.gateGuild == guildID) {
 		f.entered <- struct{}{}
-		<-f.gate
+		select {
+		case <-f.gate:
+		case <-ctx.Done():
+			return nil, context.Cause(ctx)
+		}
 	}
 	return f.ids[guildID], err
 }

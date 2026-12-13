@@ -235,7 +235,8 @@ func TestServiceGuildMemberIDsStuckPage(t *testing.T) {
 	}
 }
 
-// Without the Server Members intent Discord answers 403.
+// An error status, such as Discord refusing the call without the Server
+// Members intent, names the route. The 403 here is a fake answer.
 func TestServiceGuildMemberIDsErrorStatus(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"message": "Missing Access", "code": 50001}`, http.StatusForbidden)
