@@ -11,7 +11,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"cubecrafter/app/domain/puzzle"
@@ -108,7 +110,9 @@ func (c *Client) One(ctx context.Context, p puzzle.Puzzle) (usecase.Scramble, er
 	return usecase.Scramble{Text: r.Scramble, Image: r.Image}, nil
 }
 
-// Many returns n scrambles of p, without pictures: GET /GetRelay.
+// Many returns n scrambles of p, without pictures: GET /GetRelay. A response
+// that doesn't hold exactly n scrambles, or holds a blank one, is a failure:
+// the caller asked for n, and a message of blank lines can't be sent.
 func (c *Client) Many(ctx context.Context, p puzzle.Puzzle, n int) ([]string, error) {
 	q := url.Values{"puzzle": {p.ScrambleCode()}, "count": {strconv.Itoa(n)}}
 	route := "GET /GetRelay?" + q.Encode()
@@ -119,8 +123,11 @@ func (c *Client) Many(ctx context.Context, p puzzle.Puzzle, n int) ([]string, er
 	if err := c.get(ctx, route, "/GetRelay", q, &r); err != nil {
 		return nil, err
 	}
-	if len(r.Scrambles) == 0 {
-		return nil, &Error{Route: route, Status: http.StatusOK, Err: errors.New("response has no scrambles")}
+	if len(r.Scrambles) != n {
+		return nil, &Error{Route: route, Status: http.StatusOK, Err: fmt.Errorf("response has %d scrambles, asked for %d", len(r.Scrambles), n)}
+	}
+	if i := slices.IndexFunc(r.Scrambles, func(s string) bool { return strings.TrimSpace(s) == "" }); i >= 0 {
+		return nil, &Error{Route: route, Status: http.StatusOK, Err: fmt.Errorf("scramble %d of %d is blank", i+1, n)}
 	}
 	return r.Scrambles, nil
 }

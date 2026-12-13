@@ -208,10 +208,31 @@ func TestBadResponses(t *testing.T) {
 	}
 }
 
-func TestManyEmpty(t *testing.T) {
-	srv, _, _ := server(t, []byte(`{"scrambles": []}`), http.StatusOK)
-	if _, err := testClient(t, srv, 0).Many(t.Context(), puzzle.Cube3, 2); !errors.Is(err, usecase.ErrScramblerUnavailable) {
-		t.Fatalf("err = %v, want ErrScramblerUnavailable", err)
+// Many fails unless it gets exactly the scrambles it asked for, none blank,
+// and doesn't send the request again.
+func TestManyBadResponses(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		n    int
+	}{
+		{"no scrambles", `{"scrambles": []}`, 2},
+		{"fewer than asked", `{"scrambles": ["R U", "F D"]}`, 3},
+		{"more than asked", `{"scrambles": ["R U", "F D", "L B"]}`, 2},
+		{"a blank scramble", `{"scrambles": ["R U", ""]}`, 2},
+		{"a scramble of spaces", `{"scrambles": [" \n ", "R U"]}`, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, requests, _ := server(t, []byte(tt.body), http.StatusOK)
+			got, err := testClient(t, srv, 0).Many(t.Context(), puzzle.Cube3, tt.n)
+			if !errors.Is(err, usecase.ErrScramblerUnavailable) {
+				t.Fatalf("Many = %q, %v, want ErrScramblerUnavailable", got, err)
+			}
+			if n := requests.Load(); n != 1 {
+				t.Errorf("sent %d requests, want 1", n)
+			}
+		})
 	}
 }
 

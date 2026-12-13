@@ -1,7 +1,8 @@
 package embed
 
-// Error replies the router sends, visible only to the user who used the
-// command.
+// Error replies the router sends. Only the user who used the command sees
+// them, unless the command had already deferred: Discord keeps the visibility
+// the deferral set, so they are then public.
 const (
 	// UnknownCommand answers a command the bot has no handler for, such as one
 	// left over from an older registration.

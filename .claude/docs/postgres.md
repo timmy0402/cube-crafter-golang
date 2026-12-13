@@ -145,7 +145,6 @@ A local dress rehearsal against a seeded SQL Server container, with every expect
 
 ## Not built yet
 
-- The use cases that call these methods (`RecordSolve`, `AdjustSolve`, …): they come with their commands. `AdjustSolve` and `DeleteSolve` call `EnsureUser` first, like every write.
-- The `TxManager` wiring in `cmd/main.go`, with the first use case.
-- `ScrambleSource`, `MemberSource`, `Notifier` and `Clock` ports: with their adapters.
+- The rest of the use cases that call these methods (`RecordSolve`, the daily and reminder ones): they come with their commands. Built so far: `SolveHistory`, `ShowPersonalBests`, `DeleteSolve` and `AdjustSolve` (usecase.md). The two writes call `EnsureUser` first, as every write will.
+- The `MemberSource`, `Notifier` and `Clock` ports: with their adapters. (`ScrambleSource` came with the Scrambler client: scrambler.md.)
 - The rehearsal itself.

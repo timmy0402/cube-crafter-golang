@@ -65,7 +65,8 @@ The other half of the Build Plan's guard, "`app/usecase` never imports an adapte
 - **`Key`** is what `puzzle_type` stores and what a command option sends. `Parse(key)` reverses it, matching exactly (`"3X3"`, `"THREE"` and `"pyraminx"` are all `ErrUnknown`). `String()` returns the key, or `Puzzle(n)` for an invalid value.
 - **`Name`** is the label shown in command choices. The Python bot's embeds show the key (`PYRA`), not the label.
 - **`SessionsCap`** is the most scrambles one `/sessions` gives. Bigger cubes have longer scrambles, so fewer fit in Discord's 2,000-character message. 0 means `/sessions` doesn't offer the puzzle.
-- **`/sessions` option values:** Python used the Scrambler codes (`TWO`) as its option values. When `/sessions` is built, the Go bot can use keys and call `ScrambleCode()`.
+- **`/sessions` option values:** Python used the Scrambler codes (`TWO`) as its option values. The Go bot sends the keys (`2x2`) and converts with `ScrambleCode()` when it calls the Scrambler (built 2026-12-13).
+- **`CheckSessions(n)`** holds the `/sessions` rule: `ErrNoSessions` for a puzzle it doesn't offer, `ErrTooFewScrambles` below 1, `ErrTooManyScrambles` above `SessionsCap`. **`MaxSessionsCap()`** (10) is the `count` option's maximum (scrambler.md).
 - **`All()`** returns the 11 in order, for building command choices.
 
 ## `solve`

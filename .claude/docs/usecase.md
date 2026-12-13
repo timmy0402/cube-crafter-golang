@@ -14,12 +14,13 @@ Fixed choices:
 | File | Contents |
 |---|---|
 | `usecase.go` | Package doc. |
-| `ports.go` | `UserRepo`, `SolveRepo`, `StatsRepo`, `ChallengeRepo`, `ReminderRepo`, `Store`, `TxManager`, `TxFunc`. |
+| `ports.go` | `UserRepo`, `SolveRepo`, `StatsRepo`, `ChallengeRepo`, `ReminderRepo`, `Store`, `TxManager`, `TxFunc`; `ScrambleSource` (`One`, `Many`), `Scramble{Text, Image}` and `ErrScramblerUnavailable`, which every error of a `ScrambleSource` wraps. |
 | `solve.go` | `ErrSolveNotFound`, `ErrNotYourSolve`; `ownedSolve` (a solve and its puzzle, if it is the user's); `recomputeBests` (`AllSolveTimes` → `solve.BestsFrom` → `UpsertUserStat`). |
 | `solve_history.go` | `SolveHistory` (`/time`), `SolveHistoryResult`, `historyLength` (15), `average`. |
 | `personal_bests.go` | `ShowPersonalBests` (`/personal_bests`), `PersonalBestsResult`. |
 | `delete_solve.go` | `DeleteSolve` (`/delete_time`), `DeleteSolveInput`. |
 | `adjust_solve.go` | `AdjustSolve` (`/adjust_time`), `AdjustSolveInput`, `AdjustSolveResult`, `AdjustOp` (`AdjustPlus2`, `AdjustDNF`). |
+| `scramble.go` | `GetScramble` (`/scramble`) and `GetSessions` (`/sessions`). |
 
 ## The use cases
 
@@ -29,6 +30,8 @@ Fixed choices:
 | `ShowPersonalBests` | `UserRepo`, `StatsRepo` | — | `(ctx, discordID, p) (PersonalBestsResult, error)`. `GetUser`, then `GetUserStat`: the stored bests, not recomputed. |
 | `DeleteSolve` | `TxManager` | Yes | `(ctx, DeleteSolveInput) error`. `EnsureUser` → `ownedSolve` → `DeleteSolveTime` → `recomputeBests`. |
 | `AdjustSolve` | `TxManager` | Yes | `(ctx, AdjustSolveInput) (AdjustSolveResult, error)`. `EnsureUser` → `ownedSolve` → `WithPlus2` or `WithDNF` → `UpdateSolveTime` → `recomputeBests`. Returns the solve before and after. |
+| `GetScramble` | `ScrambleSource` | — | `(ctx, p) (Scramble, error)`. Passes `One` through. |
+| `GetSessions` | `ScrambleSource` | — | `(ctx, p, n) ([]string, error)`. `p.CheckSessions(n)` first, so a refused count never reaches the Scrambler, then `Many`. The handler checks the cap too, before it defers, so its refusal stays ephemeral (scrambler.md). |
 
 A read use case reports a user with no row as `Registered: false`, with no error. It never creates the row: only writes do.
 
@@ -62,4 +65,5 @@ No database: every port is a fake (Build Plan 11: assert results and transaction
 | `personal_bests_test.go` | No user row; no stats row (every best nil); the stored bests returned as they are, with no recompute. |
 | `delete_solve_test.go` | Deleting the best single lowers it to the next one, in one transaction, `EnsureUser` first, the name refreshed; deleting the last solve stores all-nil bests; not found and someone else's solve: nothing written, the new user row rolled back. |
 | `adjust_solve_test.go` | `+2` and DNF on a finished solve, DNF on a `+2` and on a DNF: `Raw` kept, bests recomputed, one transaction; a second `+2`, a `+2` on a DNF, not found and someone else's: nothing written; an unknown `AdjustOp`. |
+| `scramble_test.go` | Both use cases pass the source's answer and errors through (`fakeScrambleSource`); `GetSessions` refuses over the cap, zero and a puzzle it doesn't offer without calling the source. |
 | `usecase_test.go` | The import guard. |

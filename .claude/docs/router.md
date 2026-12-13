@@ -12,7 +12,7 @@ References:
 
 | File | Contents |
 |---|---|
-| `app/endpoints/router.go` | `Router`, `Handler`, `Middleware`, `Responder`, `HandleEvent`, `Defer` (and its `deferral`), `routeKey`, and the ephemeral error reply. Package doc. |
+| `app/endpoints/router.go` | `Router`, `Handler`, `Middleware`, `Responder`, `HandleEvent`, `Defer` (and its `deferral`), `routeKey`, and the error reply (ephemeral, unless the handler deferred). Package doc. |
 | `app/endpoints/middleware.go` | `CommandLogger` and `LogCommands`. |
 | `app/endpoints/command/command.go` | `Command` (definition + handler), `Deps` and the use-case interfaces it holds (`SolveHistory`, `PersonalBests`, `DeleteSolve`, `AdjustSolve`, `GetScramble`, `GetSessions`) plus `ImagePreparer`, `All` (every command), `Definitions`, and the replies `embedReply`, `textReply` (public) and `ephemeralReply`. Package doc. |
 | `app/endpoints/command/options.go` | `puzzleOption` / `puzzleOptionOf` / `puzzleFrom` (the `puzzle` option, optional and 3x3 when left out unless a command sets `Required`) and `timeIDOption` / `timeIDFrom` (the required integer `timeid`). |
