@@ -141,8 +141,11 @@ func latestMigration() (int, error) {
 
 // verify compares each copied table's row count with the rows its source
 // keeps, and each user's raw_cs sums with the source's own SQL for the same
-// transform. Both leave out the duplicates in SQL, not through the copy's
-// trackers, so a tracker that kept the wrong row shows up here too.
+// transform. The source leaves out the duplicates in SQL, not through the
+// copy's trackers, so a tracker that kept the wrong daily entry shows up as a
+// sum difference. A wrong daily scramble would not: scrambles are compared by
+// count only, so keeping the lowest one rests on the source reading in id
+// order.
 func verify(ctx context.Context, tx pgx.Tx, src source, ts []table) error {
 	var failed []string
 	for _, t := range ts {

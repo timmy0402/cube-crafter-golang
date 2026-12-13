@@ -51,7 +51,7 @@ func (c *Client) GetUsersByDiscordIDs(ctx context.Context, discordIDs []int64) (
 // EnsureUser creates the user, or updates the name of an existing one, and
 // returns it. It is one statement, so two first-time commands from the same
 // user can't race into a unique violation. Inside a transaction it also locks
-// the user's row until he transaction ends, which makes one user's writes run
+// the user's row until the transaction ends, which makes one user's writes run
 // one after the other.
 func (c *Client) EnsureUser(ctx context.Context, discordID int64, username string) (user.User, error) {
 	query := `
