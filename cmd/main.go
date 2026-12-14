@@ -119,7 +119,9 @@ func run(logger *slog.Logger) error {
 	router := endpoints.NewRouter(discordService, logger)
 	router.Use(endpoints.LogCommands(db, logger))
 	for _, c := range commands {
-		router.Command(c.Definition.Name, c.Handler)
+		for key, h := range c.Routes() {
+			router.Command(key, h)
+		}
 	}
 
 	options := gateway.Options{

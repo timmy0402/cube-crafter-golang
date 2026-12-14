@@ -9,4 +9,7 @@ const (
 	UnknownCommand = "This command isn't available right now."
 	// CommandFailed answers a command whose handler failed.
 	CommandFailed = "Something went wrong while running this command. Please try again."
+	// UnknownComponent answers a button, menu or form the bot has no route
+	// for, such as one on a message sent by an older version of the bot.
+	UnknownComponent = "This button is no longer active."
 )

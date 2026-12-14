@@ -41,8 +41,8 @@ func TestLogCommands(t *testing.T) {
 
 			r.HandleEvent(t.Context(), commandEvent(`{"id": "1", "name": "reminder", "type": 1, "options": [{"name": "set", "type": 1}]}`))
 
-			if got := waitCommandLog(t, cl); got.name != "reminder" {
-				t.Fatalf("logged %q, want the top-level name %q", got.name, "reminder")
+			if got := waitCommandLog(t, cl); got.name != "reminder_set" {
+				t.Fatalf("logged %q, want the command and subcommand %q", got.name, "reminder_set")
 			}
 			if reply := responder.onlyReply(t).reply; reply.Data.Content != "ok" {
 				t.Fatalf("reply = %+v, want the handler's", reply.Data)

@@ -27,15 +27,25 @@ type sentEdit struct {
 	msg   discord.MessageRequest
 }
 
-// fakeResponder records the callbacks and edits it is asked to send, and in
-// calls their order: "callback <type>" or "edit".
+// fakeResponder records the callbacks, edits and follow-ups it is asked to
+// send, and in calls their order: "callback <type>", "edit" or "followup".
 type fakeResponder struct {
-	mu      sync.Mutex
-	replies []sentReply
-	edits   []sentEdit
-	calls   []string
-	err     error // returned by RespondInteraction
-	editErr error // returned by EditOriginalResponse
+	mu        sync.Mutex
+	replies   []sentReply
+	edits     []sentEdit
+	followups []sentEdit
+	calls     []string
+	err       error // returned by RespondInteraction
+	editErr   error // returned by EditOriginalResponse
+	followErr error // returned by SendFollowup
+}
+
+func (f *fakeResponder) SendFollowup(_ context.Context, appID int64, token string, m discord.MessageRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.followups = append(f.followups, sentEdit{appID, token, m})
+	f.calls = append(f.calls, "followup")
+	return f.followErr
 }
 
 func (f *fakeResponder) RespondInteraction(_ context.Context, id int64, token string, r discord.InteractionCallbackRequest) error {
@@ -115,6 +125,12 @@ func discardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
 // used in a guild.
 func commandEvent(data string) gateway.Event {
 	return interactionEvent(discord.InteractionApplicationCommand, data)
+}
+
+// componentEvent is an INTERACTION_CREATE for a click on the button with this
+// custom ID, in a guild.
+func componentEvent(customID string) gateway.Event {
+	return interactionEvent(discord.InteractionComponent, fmt.Sprintf(`{"custom_id": %q, "component_type": 2}`, customID))
 }
 
 func interactionEvent(typ discord.InteractionType, data string) gateway.Event {

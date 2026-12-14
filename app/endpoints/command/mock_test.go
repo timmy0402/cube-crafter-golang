@@ -187,13 +187,22 @@ func (f *fakeLeaderboard) Execute(_ context.Context, guildID int64) (usecase.Lea
 	return f.res, f.err
 }
 
-// recordingResponder records what a router sends: in calls, "callback <type>"
-// or "edit", in order.
+// recordingResponder records what a router sends: in calls, "callback <type>",
+// "edit" or "followup", in order.
 type recordingResponder struct {
 	mu        sync.Mutex
 	callbacks []discord.InteractionCallbackRequest
 	edits     []discord.MessageRequest
+	followups []discord.MessageRequest
 	calls     []string
+}
+
+func (r *recordingResponder) SendFollowup(_ context.Context, _ int64, _ string, m discord.MessageRequest) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.followups = append(r.followups, m)
+	r.calls = append(r.calls, "followup")
+	return nil
 }
 
 func (r *recordingResponder) RespondInteraction(_ context.Context, _ int64, _ string, cb discord.InteractionCallbackRequest) error {
@@ -246,7 +255,9 @@ func routeInteraction(t *testing.T, c Command, data string) *recordingResponder 
 	t.Helper()
 	rr := &recordingResponder{}
 	r := endpoints.NewRouter(rr, slog.New(slog.DiscardHandler))
-	r.Command(c.Definition.Name, c.Handler)
+	for key, h := range c.Routes() {
+		r.Command(key, h)
+	}
 	r.HandleEvent(t.Context(), gateway.Event{Type: "INTERACTION_CREATE", Data: jsontext.Value(data)})
 	return rr
 }

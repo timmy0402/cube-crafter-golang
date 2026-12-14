@@ -1,28 +1,32 @@
 # Router and slash commands
 
-`app/endpoints` is the bot's inbound edge. It is the gateway's handler: it answers `INTERACTION_CREATE`, ignores every other event, and sends each command's reply as the interaction callback. Slash commands are registered with Discord every time the bot starts.
+`app/endpoints` is the bot's inbound edge. It is the gateway's handler: it answers `INTERACTION_CREATE`, ignores every other event, and sends each handler's reply as the interaction callback. Slash commands are routed by name and subcommand; components (buttons, selects) and modal submits by their `custom_id`. Slash commands are registered with Discord every time the bot starts.
 
-Fixed choices: one handler signature for every command, the router (not the handler) sends the callback, every user-visible string lives in `embed/`, and the middleware only logs commands.
+Fixed choices: one handler signature for every command and component, the router (not the handler) sends the callback, every user-visible string lives in `embed/`, and the middleware only logs commands.
 
 References:
 - <https://docs.discord.com/developers/interactions/receiving-and-responding>
 - <https://docs.discord.com/developers/interactions/application-commands>
+- <https://docs.discord.com/developers/components/reference>, `using-message-components`, `using-modal-components`
+- <https://docs.discord.com/developers/resources/webhook> (Edit Webhook Message, which `@original` edits follow)
 
 ## Files
 
 | File | Contents |
 |---|---|
-| `app/endpoints/router.go` | `Router`, `Handler`, `Middleware`, `Responder`, `HandleEvent`, `Defer` (and its `deferral`), `routeKey`, and the error reply (ephemeral, unless the handler deferred). Package doc. |
+| `app/endpoints/router.go` | `Router` (`Command`, `Component`, `Use`, `HandleEvent`), `Handler`, `Middleware`, `Responder`, `Defer` (and its `deferral`), `FollowUp` (and `followups`), `PathValue`, `route` (finds the handler of one interaction), `isReply`, `routeKey`, and the error reply (ephemeral, unless the handler deferred). Package doc. |
+| `app/endpoints/pattern.go` | Component patterns: `componentRoute`, `patternPart`, `parsePattern`, `match`. |
 | `app/endpoints/middleware.go` | `CommandLogger` and `LogCommands`. |
-| `app/endpoints/command/command.go` | `Command` (definition + handler), `Deps` and the use-case interfaces it holds (`SolveHistory`, `PersonalBests`, `DeleteSolve`, `AdjustSolve`, `GetScramble`, `GetSessions`, `Leaderboard`) plus `ImagePreparer`, `All` (every command), `Definitions`, and the replies `embedReply`, `textReply` (public) and `ephemeralReply`. Package doc. |
+| `app/endpoints/command/command.go` | `Command` (definition, and `Handler` or `Subcommands`; `Routes` yields its router keys), `Deps` and the use-case interfaces it holds (`SolveHistory`, `PersonalBests`, `DeleteSolve`, `AdjustSolve`, `GetScramble`, `GetSessions`, `Leaderboard`) plus `ImagePreparer`, `All` (every command), `Definitions`, and the replies `embedReply`, `textReply` (public) and `ephemeralReply`. Package doc. |
 | `app/endpoints/command/options.go` | `puzzleOption` / `puzzleOptionOf` / `puzzleFrom` (the `puzzle` option, optional and 3x3 when left out unless a command sets `Required`) and `timeIDOption` / `timeIDFrom` (the required integer `timeid`). |
 | `app/endpoints/command/help.go`, `invite.go`, `time.go`, `personal_bests.go`, `delete_time.go`, `adjust_time.go`, `scramble.go`, `sessions.go`, `leaderboard.go` | One slash command each. |
-| `app/endpoints/embed/` | `embed.go` (colors), `help.go`, `invite.go`, `error.go` (`UnknownCommand`, `CommandFailed`), `solve.go` (the solve commands' embeds and messages, `Seconds`, `Mean`), `scramble.go` (`ScrambleFailed`, `TooManyScrambles`, the `/scramble` embed), `leaderboard.go` (`GuildOnly`, `NoDailySolvesToday`, the `/leaderboard` embed, which stops adding rows before a field passes Discord's 1,024 characters). |
-| `app/adapter/discord/interaction.go` | Received: the wire type `interactionCreateResponse` and its nested `…Response` structs, and the bot types `Interaction`, `User`, `CommandData`, `CommandOption`. `DecodeInteraction`. `CommandData.StringOption` and `IntOption`. `InteractionType` constants. |
-| `app/adapter/discord/message.go` | Sent: `InteractionCallbackRequest`, `MessageRequest` (with `Attachments` and `Files`), `AttachmentRequest`, `File`, `EmbedRequest`, `EmbedFieldRequest`, `EmbedImageRequest`. `CallbackType` 4–7 and `MessageFlagEphemeral`. |
+| `app/endpoints/embed/` | `embed.go` (colors), `help.go`, `invite.go`, `error.go` (`UnknownCommand`, `CommandFailed`, `UnknownComponent`), `solve.go` (the solve commands' embeds and messages, `Seconds`, `Mean`), `scramble.go` (`ScrambleFailed`, `TooManyScrambles`, the `/scramble` embed), `leaderboard.go` (`GuildOnly`, `NoDailySolvesToday`, the `/leaderboard` embed, which stops adding rows before a field passes Discord's 1,024 characters). |
+| `app/adapter/discord/interaction.go` | Received: the wire type `interactionCreateResponse`, whose `data` stays raw until the type is known, then `commandDataResponse` (commands, autocomplete) or `componentDataResponse` (components, modal submits) with `submittedComponentResponse`, and the bot types `Interaction`, `User`, `CommandData`, `CommandOption`, `ComponentData` (`CustomID`, `Type`, `Values`, `Inputs`). `DecodeInteraction`, `textInputs`. `CommandData.StringOption` and `IntOption`. `InteractionType` constants. |
+| `app/adapter/discord/message.go` | Sent: `InteractionCallbackRequest` (with `Modal`, and a `MarshalJSON` that sends it as `data`), `MessageRequest` (with `Components`, `Attachments` and `Files`), `AttachmentRequest`, `File`, `EmbedRequest`, `EmbedFieldRequest`, `EmbedImageRequest`. `CallbackType` 4–7 and 9, and `MessageFlagEphemeral`. |
+| `app/adapter/discord/component.go` | Sent: `ComponentRequest` (the interface), `ActionRowRequest`, `ButtonRequest` (`ButtonStyle` 1–4), `EmojiRequest`, `StringSelectRequest`, `SelectOptionRequest`, `LabelRequest`, `TextInputRequest` (`TextInputStyle`), `ModalRequest`. `ComponentType` constants. Each component's `MarshalJSON` writes its `type`. |
 | `app/adapter/discord/command.go` | Sent: `ApplicationCommandRequest`, `CommandOptionRequest` (with `MinValue` / `MaxValue`), `OptionChoiceRequest`. `CommandType` and `OptionType` constants. |
-| `app/adapter/discord/apiclient.go` | Raw calls: `CreateInteractionResponse`, `EditOriginalInteractionResponse`, `BulkOverwriteGlobalCommands`, `BulkOverwriteGuildCommands`, `ListGuildMembers`, `GetGuild`. `newMessageRequest` (JSON, or multipart with files), `withAttachments`, `newJSONRequest`. |
-| `app/adapter/discord/service.go` | `RespondInteraction` and `EditOriginalResponse` (together they implement `endpoints.Responder`), and `RegisterCommands`. For `/leaderboard`: `GuildMemberIDs` (pages the member list) and `GuildName`. `requestError` and `checkStatus(resp, route)`. |
+| `app/adapter/discord/apiclient.go` | Raw calls: `CreateInteractionResponse`, `EditOriginalInteractionResponse`, `CreateFollowupMessage`, `BulkOverwriteGlobalCommands`, `BulkOverwriteGuildCommands`, `ListGuildMembers`, `GetGuild`. `newMessageRequest` (JSON, or multipart with files), `withAttachments`, `newJSONRequest`. |
+| `app/adapter/discord/service.go` | `RespondInteraction`, `EditOriginalResponse` and `SendFollowup` (together they implement `endpoints.Responder`), and `RegisterCommands`. For `/leaderboard`: `GuildMemberIDs` (pages the member list) and `GuildName`. `requestError` and `checkStatus(resp, route)`. |
 | `app/adapter/discord/member_cache.go` | `MemberCache` (`usecase.MemberSource`): each guild's name and member IDs, kept for 5 minutes. `GuildSource`, which `*Service` satisfies. See "Server members" below. |
 | `app/platform/config/config.go` | `DiscordConfig.AppID()` and `DevGuild()`. |
 | `cmd/main.go` | The wiring: registration, router, middleware, routes. |
@@ -55,7 +59,9 @@ err := discordService.RegisterCommands(ctx, appID, devGuildID, command.Definitio
 router := endpoints.NewRouter(discordService, logger) // *discord.Service is the Responder
 router.Use(endpoints.LogCommands(db, logger))         // *postgres.Client is the CommandLogger
 for _, c := range commands {
-    router.Command(c.Definition.Name, c.Handler)
+    for key, h := range c.Routes() { // "help"; or "reminder set", "reminder show", …
+        router.Command(key, h)
+    }
 }
 gateway.Options{ /* … */ Handler: router.HandleEvent }
 ```
@@ -63,32 +69,39 @@ gateway.Options{ /* … */ Handler: router.HandleEvent }
 | Method | Behavior |
 |---|---|
 | `NewRouter(responder, logger)` | An empty router that answers through `responder`. |
-| `Use(mw...)` | Wraps every handler. The first middleware added is the outermost, so it runs first. |
+| `Use(mw...)` | Wraps every handler, components included. The first middleware added is the outermost, so it runs first. |
 | `Command(key, h)` | Routes a command key to `h`. Panics if the key is registered twice. |
+| `Component(pattern, h)` | Routes the components and modal submits whose `custom_id` matches `pattern` to `h` (see "Components and modals"). Panics on a malformed pattern, or one registered twice. |
 | `HandleEvent(ctx, ev)` | Satisfies `gateway.Handler`. The gateway calls it on a new goroutine for every dispatch. |
 
 Register every route and middleware **before** `gw.Run`. The router has no lock: its maps are only read once the gateway is running.
 
-## The path of one command
+## The path of one interaction
 
 ```
 gateway read loop → own goroutine → Router.HandleEvent(ctx, ev)
   ev.Type != "INTERACTION_CREATE"      → Debug "gateway event", return
   discord.DecodeInteraction(ev.Data)   → error: Error "dropping interaction", return (no id/token to answer with)
   ctx capped at 15 min                 (the token's lifetime)
-  in.Type != 2 (APPLICATION_COMMAND)   → Warn "unhandled interaction type", return
-  key := routeKey(in.Data)             "help", "reminder set"
-  no handler for key                   → reply ephemeral embed.UnknownCommand
-  middleware chain → handler           (ctx carries the deferral: Defer(ctx) sends type 5 at once)
-                                       error → Error "command failed"; with no reply (or a panic,
-                                         or a nil reply) the reply is ephemeral embed.CommandFailed
+  route(in) by in.Type:
+    2 APPLICATION_COMMAND              key := routeKey(in.Data): "help", "reminder set"; Defer sends type 5
+    3 MESSAGE_COMPONENT                first pattern matching in.Component.CustomID; Defer sends type 6
+    5 MODAL_SUBMIT                     same; Defer sends type 5 (a modal submit has no message to edit)
+    anything else (autocomplete)       → Warn "unhandled interaction type", return
+  no handler                           → reply ephemeral embed.UnknownCommand / embed.UnknownComponent
+  middleware chain → handler           (ctx carries the deferral, the follow-ups and the PathValues)
+                                       error → Error "command failed" / "component failed"; with no reply
+                                         (or a panic, or a nil reply) the reply is ephemeral embed.CommandFailed
   not deferred: RespondInteraction     POST /interactions/{id}/{token}/callback, Discord answers 204
   deferred:     EditOriginalResponse   PATCH /webhooks/{app}/{token}/messages/@original, 200
-                                         (the ephemeral flag dropped: an edit can't change it)
-  Info "interaction handled"           command, user, guild, interaction, took, deferred
+                                         (the ephemeral flag dropped: an edit can't change it);
+                                         a bare type-6 reply sends nothing more; a modal can't follow a
+                                         deferral, so the edit is CommandFailed instead
+  handler returned no error, reply sent → SendFollowup for each FollowUp, in order
+  Info "interaction handled"           command or component, user, guild, interaction, took, deferred
 ```
 
-Unknown commands don't go through the middleware, so they aren't logged in `command_log`.
+Unknown commands and components don't go through the middleware, so they aren't logged in `command_log`.
 
 ## Handlers
 
@@ -96,7 +109,7 @@ Unknown commands don't go through the middleware, so they aren't logged in `comm
 type Handler func(ctx context.Context, in *discord.Interaction) (*discord.InteractionCallbackRequest, error)
 ```
 
-- **Return the whole callback**, for now type 4 (`CallbackChannelMessage`) with a `MessageRequest`. The router sends it; a handler never calls the REST client to answer.
+- **Return the whole callback.** The router sends it; a handler never calls the REST client to answer. A command answers with type 4 (`CallbackChannelMessage`) and a `MessageRequest`. A component answers with type 7 (`CallbackUpdateMessage`), which edits the message the component is on, or type 4 for a new message (an ephemeral refusal), or a bare type 6 (`CallbackDeferredUpdateMessage`, no `Data`), which acknowledges the click and changes nothing. A command or a component can answer with a modal: type 9 (`CallbackModal`) with `Modal` set. A modal submit answers with type 4 (or type 7 when the modal came from a component on a message to update).
 - **Return within 3 seconds, or call `endpoints.Defer(ctx)` first.** Discord invalidates the token after 3 s, and the user sees "This interaction failed". A handler that calls another service, like the Scrambler, defers (see Deferral below).
 - **Return an error** instead of building your own error message. The router logs it with the command, user and guild, and shows the user `embed.CommandFailed`, which only they can see. A panic is handled the same way, with the stack in the log.
 - **An error with a reply** is logged, and the reply is sent instead of `CommandFailed`: for a failure the handler has its own words for. `/scramble` and `/sessions` return `embed.ScrambleFailed` together with the Scrambler's error, so the outage reaches the log.
@@ -113,17 +126,44 @@ The solve commands share two options from `options.go`: `puzzle`, optional, with
 
 ### Deferral
 
-A handler that may take longer than 3 s calls `endpoints.Defer(ctx)` before the slow part. The first call sends the type-5 callback (`DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE`), which shows "*bot* is thinking…"; later calls do nothing. When the handler returns, the router sends its reply's `MessageRequest` as an edit of that message, `PATCH /webhooks/{app}/{token}/messages/@original`, within the token's 15 minutes. The handler signature doesn't change, and a handler that never calls `Defer` is answered with type 4 as before.
+A handler that may take longer than 3 s calls `endpoints.Defer(ctx)` before the slow part. The first call sends the deferral callback; later calls do nothing. When the handler returns, the router sends its reply's `MessageRequest` as an edit, `PATCH /webhooks/{app}/{token}/messages/@original`, within the token's 15 minutes. The handler signature doesn't change, and a handler that never calls `Defer` is answered with its own callback.
+
+- **A command, or a modal submit,** gets type 5 (`DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE`), which shows "*bot* is thinking…", and the edit replaces it.
+- **A component** gets type 6 (`DEFERRED_UPDATE_MESSAGE`): "ACK an interaction and edit the original message later; the user does not see a loading state". The edit then changes the message the component is on. The Python bot's `AlgorithmsView.select_callback` relies on exactly this (`defer()`, then `edit_original_response`), in production. A bare type-6 reply after a component's deferral sends nothing more.
+- **A modal can't follow a deferral** (Discord shows a modal only as the first answer). The router logs `a modal can't follow a deferral` and edits in `CommandFailed`.
 
 - **The handler decides when, not the route.** A deferral fixes the reply's visibility. Discord: after a deferral, a follow-up "will function as Edit Original Interaction Response", and "the ephemeral flag will be ignored, and the value you provided in the initial defer response will be preserved." So everything after a public deferral is public. A handler refuses ephemerally **before** it defers: `/sessions` checks the per-puzzle cap (`puzzle.CheckSessions`), then defers, then calls the Scrambler. `/leaderboard` checks that it is in a server, then defers, then reads the member list. A per-route deferral, the earlier plan, would have made that refusal public, against the 2026-12-12 rule.
 - **After a deferral, every reply is public**, the router's `CommandFailed` included. A handler's ephemeral reply after `Defer` is sent without the flag, with a Warn log.
 - **If the deferral itself fails**, `Defer` returns the error and the router sends nothing more: the token is most likely spent.
 - **Outside the router** (a handler's unit test) `Defer` does nothing and returns nil. `command/mock_test.go`'s `route` runs a command through a real router when a test needs the order of the calls.
-- **Files.** A reply's `MessageRequest.Files` are uploaded as `multipart/form-data`: `payload_json`, then `files[n]`. The client fills `attachments` (`id` = n, `filename`), and an embed shows a file with `attachment://<name>`. This works on both the type-4 callback and the edit.
+- **Files.** A reply's `MessageRequest.Files` are uploaded as `multipart/form-data`: `payload_json`, then `files[n]`. The client fills `attachments` (`id` = n, `filename`), and an embed shows a file with `attachment://<name>`. This works on the type-4 and type-7 callbacks, the edit and a follow-up. On an edit, `attachments` is the list of files to keep: Discord's webhook page says "Any provided files will be **appended** to the message. To remove or replace files you will have to supply the `attachments` field which specifies the files to retain", and "Starting with API v10, the `attachments` array must contain all attachments that should be present after edit, including **retained and new** attachments". So an edit with new files replaces the old ones (the client lists only the new), and an edit without files and without `attachments` keeps them.
 
 ### Route keys
 
 `routeKey` joins the command name with its subcommand group and subcommand, if it has them: `help`, `reminder set`, `a b c`. A subcommand is always the only option at its level, so the walk follows single `SUB_COMMAND_GROUP` (2) or `SUB_COMMAND` (1) options. Ordinary option values are never part of the key.
+
+A `Command` with subcommands sets `Subcommands` (handlers by subcommand name) instead of `Handler`: Discord never sends such a command on its own. `Command.Routes()` yields `"name"` for `Handler` and `"name sub"` for each subcommand, in name order, and `cmd/main.go` registers each.
+
+## Components and modals
+
+Built in phase 5, step 5.1. A button click or a select choice arrives as type 3 (`MESSAGE_COMPONENT`), a submitted form as type 5 (`MODAL_SUBMIT`). Both carry the `custom_id` the bot gave the component or the modal, and the router dispatches on it.
+
+- **Patterns.** `router.Component("timer/{id}/stop", h)`. A pattern's parts, between slashes, are literal or a name in braces. `{id}` matches one non-empty part without a slash. A last part written `{tz...}` matches the rest of the ID, slashes included, for values such as time zones (`reminder/time/{tz...}` matches `reminder/time/America/New_York`). The handler reads the parts with `endpoints.PathValue(ctx, "id")`, as `http.Request.PathValue` does. When several patterns match, the first registered wins. A `custom_id` is at most 100 characters, and no two components of one message may share one.
+- **The state of a component can live in its `custom_id`.** A route that needs nothing else (algorithm paging, the reminder flow) keeps no server-side state, so its buttons survive a restart. Only the timer keeps a session (phase 5, step 5.2).
+- **No route** (a button from an older version, or one whose state is gone) gets the ephemeral `embed.UnknownComponent`, "This button is no longer active.", instead of Discord's "This interaction failed".
+- **What arrives:** `in.Component` holds `CustomID`, `Type` (the component used; 0 for a modal submit), `Values` (a select's choices) and `Inputs` (a modal's text inputs by their `custom_id`). `DecodeInteraction` reads `data` by the interaction's type, because the two shapes clash on `id`: a command's is a snowflake string, a component's an integer (Discord's button example: `"id": 2`). One struct read with `json:"id,string"` failed on every such click, and the router dropped it; found in the 2026-12-13 review of step 5.1, before anything sent a button. `in.User` is the person who clicked, not the one who used the command: a handler that belongs to one user checks it.
+- **What is sent:** `MessageRequest.Components` holds up to 5 `ActionRowRequest`s, each with up to 5 `ButtonRequest`s or one `StringSelectRequest` (at most 25 options). On an edit, **nil leaves the message's components as they are**, and an **empty, non-nil slice removes them** (the field is `omitzero`, so only the second sends `"components": []`). Each component type writes its own `type` in `MarshalJSON`, so a caller never sets it.
+- **Modals.** A reply of type 9 carries a `ModalRequest`: a `custom_id`, a title of at most 45 characters, and 1–5 `LabelRequest`s, each holding a `TextInputRequest`. Discord: "Action Row with Text Inputs in modals are now deprecated" and "all Text Inputs should be placed inside a Label component", so the bot sends Labels. `DecodeInteraction` reads the submitted values from Labels and, in case Discord sends the older layout, from action rows.
+- **Not in the docs, to confirm live:** what an edit does with fields it leaves out (expected: unchanged), and that `"components": []` removes the buttons. Discord's webhook page only says "All parameters to this endpoint are optional and nullable". The attachment rules (see Deferral) are in the docs.
+
+### Follow-ups
+
+`endpoints.FollowUp(ctx, msg)` asks the router to send another message once the reply has gone out: `POST /webhooks/{app}/{token}` (`Service.SendFollowup`). It is for something shown under a reply, such as `/daily`'s offer of a reminder (phase 5, step 5.4).
+
+- **Sent after the reply**, deferred or not, in the order the handler asked. Discord: after a type-5 deferral, a follow-up sent first would "function as Edit Original Interaction Response"; the router edits first, so a follow-up is always a new message.
+- **It can be ephemeral when the reply is public**, since it is its own message ("You can use the EPHEMERAL message flag `1 << 6` (64) to send a message that only the user can see").
+- **Only after success:** nothing is sent if the handler returned an error (even with its own reply) or if the reply failed. A failed follow-up logs `endpoints: send follow-up` and the interaction still counts as handled.
+- Outside the router (a handler's unit test) `FollowUp` does nothing: test a follow-up through `route` with `recordingResponder`, which records `"followup"` calls.
 
 ## Server members (`/leaderboard`)
 
@@ -139,7 +179,7 @@ There is no membership table. `/leaderboard` asks Discord for the server's membe
 
 ## Command log middleware
 
-`LogCommands(cl, logger)` calls `LogCommand(ctx, name)` for every type-2 interaction, using the top-level name. `/reminder set` is logged as `reminder`. `LogCommand` writes `command_log` and bumps the month's `command_track` row in one statement (see the postgres adapter).
+`LogCommands(cl, logger)` calls `LogCommand(ctx, name)` for every type-2 interaction, using the route key with `_` for each space: `/help` is `help`, and `/reminder set` is `reminder_set`. Those are the names the Python bot logs (`reminder_set`, `reminder_show`, `reminder_disable`), so production's `command_log` and monthly `command_track` counts carry on after the data copy. (Until phase 5 it logged the top-level name, `reminder`.) Components and modal submits aren't logged, as in Python. `LogCommand` writes `command_log` and bumps the month's `command_track` row in one statement (see the postgres adapter).
 
 - **It never delays the reply.** The write runs on its own goroutine with `context.WithoutCancel` and a 5 s timeout, then `next` runs straight away.
 - **It is best-effort**, like the Python helper. A failed write logs `endpoints: log command` at Warn, and the command still answers.
@@ -161,7 +201,7 @@ On every start, before the gateway connects, `cmd/main.go` sends a **bulk overwr
 - **Never start the bot on the production application before cutover.** The overwrite would replace the Python bot's live commands.
 - **Limits from the docs:** 100 global slash commands, 25 options per command, and "200 application command creates per day, per guild".
 
-`command.All` is the single list for both registration and routing, so a registered command can't be missing a handler. `TestAllDefinitionsAreValid` checks each definition against Discord's rules: a lowercase name matching `^[-_\p{L}\p{N}]{1,32}$`, a description of 1–100 characters, type 1, and a handler.
+`command.All` is the single list for both registration and routing, so a registered command can't be missing a handler. `TestAllDefinitionsAreValid` checks each definition against Discord's rules: a lowercase name matching `^[-_\p{L}\p{N}]{1,32}$`, a description of 1–100 characters, type 1, and either a handler or, for a command with subcommand options, one handler per subcommand and no other.
 
 ## Adding a command
 
@@ -169,27 +209,31 @@ On every start, before the gateway connects, `cmd/main.go` sends a **bulk overwr
 2. Put its text in `app/endpoints/embed/<name>.go`.
 3. Add it to `All`. If it needs something from the rest of the bot (a use case, the app ID), add a field to `Deps`, and fill it in `cmd/main.go`.
 4. Add `<name>_test.go`. Run the handler (`runEmbedCommand` in `command_test.go` does it for a one-embed reply) and check the reply.
-5. If it has subcommands, register one route per key (`"reminder set"`, `"reminder show"`). `Command` holds a single handler today, so a command with subcommands needs a small change: several handlers per definition.
+5. If it has subcommands, define them as `OptionSubCommand` options and set `Subcommands` (a handler per subcommand name) instead of `Handler`. `Routes()` gives the router `"reminder set"`, `"reminder show"`, ….
+6. If it sends buttons, a select or a modal, register their patterns with `router.Component` in `cmd/main.go`, next to the commands, and give each component a `custom_id` its pattern matches.
 
 ## REST and errors
 
 - **The callback and the edit aren't bound by the global rate limit.** Like every call, they go through `Client.Do`, so a 429 is waited out and retried up to 3 times. Both bodies from `newMessageRequest`, JSON or multipart, are a `bytes.Reader`, so they can be sent again in full, files included.
-- **The interaction token never reaches a log.** Errors name the route with placeholders (`POST /interactions/{id}/{token}/callback`, `PATCH /webhooks/{app}/{token}/messages/@original`) instead of the real path. `requestError` also unwraps `*url.Error`, which would otherwise repeat the full URL.
+- **The interaction token never reaches a log.** Errors name the route with placeholders (`POST /interactions/{id}/{token}/callback`, `PATCH /webhooks/{app}/{token}/messages/@original`, `POST /webhooks/{app}/{token}`) instead of the real path. `requestError` also unwraps `*url.Error`, which would otherwise repeat the full URL.
 - **The HTTP client times out after 15 s** (`cmd/main.go`).
 
 ## Logs
 
-At Info: `commands registered` once at boot (`scope=guild guild=… count=…` or `scope=global count=…`), then `endpoints: interaction handled` for every command, with `command`, `user`, `guild`, `interaction`, `took` and `deferred`.
+At Info: `commands registered` once at boot (`scope=guild guild=… count=…` or `scope=global count=…`), then `endpoints: interaction handled` for every interaction, with `command` (or `component`, the `custom_id`), `user`, `guild`, `interaction`, `took` and `deferred`.
 
 At Warn and Error:
 
 - `endpoints: unknown command` (Warn): a registered command with no route, for example one left over from an older registration.
-- `endpoints: command failed` (Error): a handler error or panic. The panic's stack is in `err`. `replied=true` when the handler's own reply was sent (such as the Scrambler being down).
-- `endpoints: defer interaction` (Error): the type-5 callback failed, so nothing more is sent.
+- `endpoints: unknown component` (Warn): a `custom_id` no pattern matches, such as a button sent by an older version.
+- `endpoints: command failed` / `endpoints: component failed` (Error): a handler error or panic. The panic's stack is in `err`. `replied=true` when the handler's own reply was sent (such as the Scrambler being down).
+- `endpoints: defer interaction` (Error): the type-5 or type-6 callback failed, so nothing more is sent.
+- `endpoints: a modal can't follow a deferral` (Error): a handler deferred and then returned a modal; the user gets `CommandFailed`.
+- `endpoints: send follow-up` (Error): a follow-up failed; the reply had already gone out.
 - `endpoints: ephemeral reply after a deferral is shown to everyone` (Warn): a handler returned an ephemeral reply after `Defer`; refuse before deferring instead.
 - `endpoints: answer interaction` (Error): the callback or the edit failed (`deferred` says which). The user sees "This interaction failed", or "thinking…" that never ends.
 - `endpoints: dropping interaction` (Error): the event couldn't be decoded or had no ID or token.
-- `endpoints: unhandled interaction type` (Warn): a component or modal arrived, and those aren't routed yet.
+- `endpoints: unhandled interaction type` (Warn): an interaction type the router doesn't answer, such as autocomplete (4), which no command uses.
 - `endpoints: log command` (Warn): a command-log write failed.
 
 ## Testing
@@ -200,23 +244,26 @@ go test ./app/endpoints/... ./app/adapter/discord/ ./app/platform/config/
 
 | File | Covers |
 |---|---|
-| `endpoints/router_test.go` | Routing by name and by subcommand; `routeKey`; other events, bad payloads and component clicks get no reply; an unknown command, an error, a panic and a nil reply each get an ephemeral error; middleware order; a duplicate route panics. Deferral: type 5 at the moment `Defer` is called, then an edit through the application's webhook; a second `Defer` sends nothing; an error, a nil reply, a reply without a message and a panic after `Defer` each edit in a public `CommandFailed`; an ephemeral reply after `Defer` loses its flag; a failed deferral sends nothing more; `Defer` outside the router is a no-op; no `Defer`, no edit. An error with a reply sends that reply, deferred or not. |
-| `endpoints/middleware_test.go` | The top-level name is logged; a failed write still replies; the write's context outlives the interaction's; component clicks aren't logged. |
-| `endpoints/mock_test.go` | Helpers only: `fakeResponder` (callbacks, edits, and their `order`), `fakeCommandLogger`, `commandEvent` / `interactionEvent` (an `INTERACTION_CREATE` in a guild), `contentReply`, `discardLogger`. |
+| `endpoints/router_test.go` | Routing by name and by subcommand; `routeKey`; other events, bad payloads and autocomplete get no reply; an unknown command, an error, a panic and a nil reply each get an ephemeral error; middleware order; a duplicate route panics. Deferral: type 5 at the moment `Defer` is called, then an edit through the application's webhook; a second `Defer` sends nothing; an error, a nil reply, a reply without a message and a panic after `Defer` each edit in a public `CommandFailed`; an ephemeral reply after `Defer` loses its flag; a failed deferral sends nothing more; `Defer` outside the router is a no-op; no `Defer`, no edit. An error with a reply sends that reply, deferred or not. Components: routed by pattern, with `PathValue` (a `{tz...}` with slashes too); the first matching pattern wins; an unknown `custom_id` gets an ephemeral `UnknownComponent`; a malformed or duplicate pattern panics; a component's deferral is type 6 and a modal submit's type 5, each then an edit; a bare type 6 is sent once, deferred or not; a modal goes out as type 9, and after a deferral becomes a `CommandFailed` edit. Follow-ups: sent after the callback or after the edit, in order, through the application's webhook; none after a handler error or a failed reply; `FollowUp` and `PathValue` outside the router do nothing. |
+| `endpoints/pattern_test.go` | `parsePattern` refuses empty parts, stray or unclosed braces, empty and repeated names, and a `{name...}` not last. `match`: literal and named parts, a part too many or too few, an empty named part, and `{tz...}` taking slashes but not nothing. |
+| `endpoints/middleware_test.go` | `reminder set` is logged as `reminder_set`; a failed write still replies; the write's context outlives the interaction's; component clicks aren't logged. |
+| `endpoints/mock_test.go` | Helpers only: `fakeResponder` (callbacks, edits, follow-ups, and their `order`), `fakeCommandLogger`, `commandEvent` / `componentEvent` / `interactionEvent` (an `INTERACTION_CREATE` in a guild), `contentReply`, `discardLogger`. |
 | `command/sessions_test.go` | `puzzle` required with the six cubes, `count` a required integer 1–10; the scrambles joined by blank lines after a deferral; too many scrambles refused ephemerally **with no deferral** and no use case call; the Scrambler down; too long for a message fails; other errors. |
 | `command/scramble_test.go` | `puzzle` required with 11 choices; after a deferral, the azure embed "Your PYRA Scramble" with `attachment://rubiks_cube.png` and the prepared picture as the file; the Scrambler down sends `ScrambleFailed` with no file; a picture that can't be prepared fails. |
 | `command/leaderboard_test.go` | After a deferral, the embed with the server's name and the times, for the interaction's guild; no entries is a public text in the edit; in a DM, an ephemeral `GuildOnly` **with no deferral** and no use case call; a use case error edits in the public `CommandFailed`. |
-| `command/command_test.go` | Every definition is valid for Discord (names, descriptions, and every option: name, description, required before optional, at most 25 choices), names are unique, `Definitions` keeps order; the helpers `find` and `runEmbedCommand`. |
+| `command/command_test.go` | Every definition is valid for Discord (names, descriptions, and every option: name, description, required before optional, at most 25 choices), names are unique, each command has a handler or exactly one per subcommand option (`checkHandlers`), `Definitions` keeps order; `Routes` yields `name`, or `name sub` per subcommand in name order; the helpers `find` and `runEmbedCommand`. |
 | `command/help_test.go`, `invite_test.go` | Public type-4 reply with one embed; title, color, the 11 `/help` fields (none inline), and the invite link with the app ID. |
 | `command/time_test.go` | The `puzzle` option (11 choices, pyraminx → `PYRA`); 3x3 when left out; no user row and no history answered ephemerally; the embed's title, color and three inline fields (`+2` shown with its 2 s, DNF with its stopped time, a DNF average, N/A); a use case error and an unknown puzzle are errors. |
 | `command/personal_bests_test.go` | No user row and no bests answered ephemerally; the gold embed, with N/A for an unset best and no inline field. |
 | `command/delete_time_test.go`, `adjust_time_test.go` | `timeid` a required integer, `operation`'s two choices; the input passed to the use case; the public confirmation; each refusal mapped to its ephemeral message (wrapped errors too); the two `+2` refusals differ; a use case error, a missing `timeid` and an unknown operation are errors, with no use case call. |
-| `command/mock_test.go` | Helpers only: the seven fake use cases, `commandIn`, `strOpt`, `intOpt`, `run`, `wantText`, `wantEmbed`, `optionNamed`, and `route` (in server `testGuildID`) and `routeDM` with `recordingResponder` (a command through a real router, recording callbacks and edits in order). |
+| `command/mock_test.go` | Helpers only: the seven fake use cases, `commandIn`, `strOpt`, `intOpt`, `run`, `wantText`, `wantEmbed`, `optionNamed`, and `route` (in server `testGuildID`) and `routeDM` with `recordingResponder` (a command through a real router, every route of `Routes()`, recording callbacks, edits and follow-ups in order). |
 | `embed/solve_test.go` | `Seconds` (padding, over a minute), `Mean` (DNF), how a `+2` and a DNF are shown, both `/adjust_time` confirmations. |
 | `embed/leaderboard_test.go` | The whole embed (title, blue, inline Name and Time, `+2` and DNF shown as in `/time`, order kept); the field limit: a row ending exactly at 1,024 characters is kept, the next is cut, and the description says "…and 2 more." |
-| `discord/interaction_test.go` | User from `member.user` in a server and from `user` in a DM; snowflakes; nested subcommand options with raw values; bad JSON, no ID, no token. `StringOption` / `IntOption`: found, left out, below a subcommand, and the wrong JSON type. |
-| `discord/apiclient_test.go` | Method, path, `Content-Type` and JSON body of the callback, the edit and both overwrites; the callback body is sent again after a 429. With files: the multipart parts in order (`payload_json` with `attachments`, then `files[0]` with its name and `image/png`) on the edit and on the callback, the caller's message left unchanged, and the whole multipart body sent again after a 429. |
-| `discord/service_test.go` | 204 and 200 succeed; a 400 carries Discord's message; the token appears in neither an error status nor a connection error, nor in a failed edit's 404; guild 0 uses the global path; the edit is a PATCH of `@original`. `GuildMemberIDs` against a fake guild of 0, 3, 1,000 and 2,500 members: every ID in order, `limit=1000`, each `after` the highest ID of the page before, and one request more than the full pages; a member without `user` skipped; a full page that doesn't move is an error after one request; a 403 names `GET /guilds/{guild}/members`. `GuildName` decodes, and a 404 names `GET /guilds/{guild}`. |
+| `discord/interaction_test.go` | User from `member.user` in a server and from `user` in a DM; snowflakes; nested subcommand options with raw values; bad JSON, no ID, no token. `StringOption` / `IntOption`: found, left out, below a subcommand, and the wrong JSON type. Components: a button's `custom_id` and type, a select's values, and both with a numeric `data.id` (Discord's own button example, `"id": 2`); a modal's inputs from Labels and from action rows; a command has no component data. |
+| `discord/component_test.go` | The JSON of each component, with its `type` written by the component: a button, a disabled button with an emoji, an action row, a select, a Label holding a text input. |
+| `discord/message_test.go` | A callback's JSON: a message, a bare type 6, a modal sent as `data`. `Components`: nil is left out, empty is sent as `[]`. |
+| `discord/apiclient_test.go` | Method, path, `Content-Type` and JSON body of the callback, the edit, a follow-up and both overwrites; the callback body is sent again after a 429. With files: the multipart parts in order (`payload_json` with `attachments`, then `files[0]` with its name and `image/png`) on the edit and on the callback, the caller's message left unchanged, and the whole multipart body sent again after a 429. |
+| `discord/service_test.go` | 204 and 200 succeed; a 400 carries Discord's message; the token appears in neither an error status nor a connection error, nor in a failed edit's or follow-up's 404; guild 0 uses the global path; the edit is a PATCH of `@original`, a follow-up a POST to the interaction's webhook. `GuildMemberIDs` against a fake guild of 0, 3, 1,000 and 2,500 members: every ID in order, `limit=1000`, each `after` the highest ID of the page before, and one request more than the full pages; a member without `user` skipped; a full page that doesn't move is an error after one request; a 403 names `GET /guilds/{guild}/members`. `GuildName` decodes, and a 404 names `GET /guilds/{guild}`. |
 | `discord/member_cache_test.go` | Kept until exactly the TTL, then fetched again; guilds are separate; a failure isn't kept; 10 callers at once make one fetch (checked to fail with the per-guild lock removed); adding a guild removes expired and never-filled entries; a fetch in progress, first or refresh, keeps its entry when another guild is added, so the next caller doesn't fetch again (fails with the old sweep: 3 fetches); `Stop` cuts a fetch in flight short and refuses later ones without reaching the source (fails with a no-op `Stop`). |
 | `discord/mock_test.go` | Helpers only: `testClient` (points the real `apiURL` at an `httptest` server), `recordingServer` (records the last request), `memberServer` (pages a fake guild's members as Discord does, recording each query), `fakeGuildSource`. |
 | `config/config_test.go` | `AppID` and `DevGuild`: set, empty, not a number, negative. |
@@ -237,8 +284,10 @@ DMs can't be checked live with `dev_guild_id`, because guild commands don't appe
 
 ## Not built yet
 
-- **Components and modals**, routed by a path-style `custom_id` (`timer/{id}/stop`, at most 100 characters). Interaction types 3 and 5 are logged and ignored today, and `Interaction.Data` only holds command data.
-- **The modal callback (type 9)**, which needs its own data type (`custom_id`, `title`, `components`).
-- **Follow-up messages** (`POST /webhooks/{app}/{token}`), a second message for one interaction. Nothing needs them yet; deferral and the timer's expiry use the edit of `@original`.
-- **A deferral for component clicks** (type 6, `DEFERRED_UPDATE_MESSAGE`), for the timer's Confirm. `Defer` sends type 5 only.
-- **Several handlers per `Command`**, for subcommands (`/reminder`).
+Step 5.1 built the router side of components, modals, type-6 deferral, follow-ups and subcommands. Nothing sends a component yet. Still to come in phase 5:
+
+- **The timer** (5.2): the session store, `RecordSolve`, `/stopwatch`, and the buttons on `/scramble`.
+- **`/reminder`** (5.3): the first command with `Subcommands`, and the select → modal flow.
+- **`/daily`** (5.4): the first `FollowUp`.
+- **`/oll` and `/pll`** (5.5): components whose state lives in the `custom_id`.
+- **An ephemeral deferral** (a type 5 with `flags: 64`, a private "thinking…"). Nothing needs it.

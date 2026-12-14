@@ -275,3 +275,29 @@ func TestServiceGuildNameErrorStatus(t *testing.T) {
 		t.Fatalf("GuildName = %v, want a 404 error naming the route", err)
 	}
 }
+
+func TestServiceSendFollowup(t *testing.T) {
+	srv, last := recordingServer(t, http.StatusOK)
+	if err := NewService(testClient(t, srv, "t")).SendFollowup(t.Context(), 200, "tok", MessageRequest{Content: "hi"}); err != nil {
+		t.Fatalf("SendFollowup = %v, want nil", err)
+	}
+	if got := last(); got.method != http.MethodPost || got.path != "/api/v10/webhooks/200/tok" {
+		t.Fatalf("request = %s %s, want POST to the interaction's webhook", got.method, got.path)
+	}
+}
+
+func TestServiceSendFollowupErrorHidesToken(t *testing.T) {
+	const token = "secret-interaction-token"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"message": "Unknown Webhook", "code": 10015}`, http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	err := NewService(testClient(t, srv, "t")).SendFollowup(t.Context(), 200, token, MessageRequest{Content: "hi"})
+	if err == nil || !strings.Contains(err.Error(), "404") || !strings.Contains(err.Error(), "POST /webhooks/{app}/{token}") {
+		t.Fatalf("SendFollowup = %v, want a 404 error naming the route", err)
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatalf("SendFollowup = %v, want the token left out", err)
+	}
+}

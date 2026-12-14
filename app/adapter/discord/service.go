@@ -41,6 +41,7 @@ const (
 	routeGatewayBot          = "GET /gateway/bot"
 	routeInteractionCallback = "POST /interactions/{id}/{token}/callback"
 	routeEditOriginal        = "PATCH /webhooks/{app}/{token}/messages/@original"
+	routeFollowup            = "POST /webhooks/{app}/{token}"
 	routeGlobalCommands      = "PUT /applications/{app}/commands"
 	routeGuildCommands       = "PUT /applications/{app}/guilds/{guild}/commands"
 	routeGuildMembers        = "GET /guilds/{guild}/members"
@@ -112,6 +113,18 @@ func (s *Service) EditOriginalResponse(ctx context.Context, appID int64, token s
 	}
 	defer resp.Body.Close()
 	return checkStatus(resp, routeEditOriginal)
+}
+
+// SendFollowup sends m as another message for an interaction, after its reply.
+// Unlike an edit, it can be ephemeral when the reply was not. It satisfies
+// endpoints.Responder.
+func (s *Service) SendFollowup(ctx context.Context, appID int64, token string, m MessageRequest) error {
+	resp, err := s.client.CreateFollowupMessage(ctx, appID, token, m)
+	if err != nil {
+		return requestError(routeFollowup, err)
+	}
+	defer resp.Body.Close()
+	return checkStatus(resp, routeFollowup)
 }
 
 // RegisterCommands replaces the application's commands with cmds: in one guild,

@@ -2,6 +2,8 @@ package discord
 
 import (
 	"encoding/json/jsontext"
+	"maps"
+	"slices"
 	"testing"
 )
 
@@ -144,5 +146,107 @@ func TestDecodeInteractionErrors(t *testing.T) {
 				t.Fatal("DecodeInteraction = nil error, want one")
 			}
 		})
+	}
+}
+
+// A button click and a select choice carry the component's custom ID and, for
+// a select, the values chosen.
+func TestDecodeInteractionComponent(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+		want ComponentData
+	}{
+		{
+			name: "button",
+			data: `{"custom_id": "timer/0a1b/stop", "component_type": 2}`,
+			want: ComponentData{CustomID: "timer/0a1b/stop", Type: ComponentButton},
+		},
+		{
+			name: "select",
+			data: `{"custom_id": "reminder/tz", "component_type": 3, "values": ["Europe/London"]}`,
+			want: ComponentData{CustomID: "reminder/tz", Type: ComponentStringSelect, Values: []string{"Europe/London"}},
+		},
+		{
+			// Discord's own button example: a component's "id" is a bare
+			// integer, unlike a command's snowflake string.
+			name: "button with a numeric id",
+			data: `{"component_type": 2, "id": 2, "custom_id": "click_me"}`,
+			want: ComponentData{CustomID: "click_me", Type: ComponentButton},
+		},
+		{
+			name: "select with a numeric id",
+			data: `{"component_type": 3, "id": 7, "custom_id": "reminder/tz", "values": ["UTC"]}`,
+			want: ComponentData{CustomID: "reminder/tz", Type: ComponentStringSelect, Values: []string{"UTC"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := DecodeInteraction(jsontext.Value(`{
+				"id": "1100", "application_id": "1200", "type": 3, "token": "tok",
+				"guild_id": "1300", "channel_id": "1400",
+				"member": {"user": {"id": "1500", "username": "cuber"}},
+				"message": {"id": "1700", "content": "Click **Start** to begin timing."},
+				"data": ` + tt.data + `
+			}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Type != InteractionComponent || got.User.ID != 1500 {
+				t.Errorf("interaction = %+v, want a component interaction from user 1500", got)
+			}
+			c := got.Component
+			if c.CustomID != tt.want.CustomID || c.Type != tt.want.Type || !slices.Equal(c.Values, tt.want.Values) || c.Inputs != nil {
+				t.Errorf("Component = %+v, want %+v", c, tt.want)
+			}
+		})
+	}
+}
+
+// A modal's text inputs arrive inside Labels; the older layout put them in
+// action rows. Both are read.
+func TestDecodeInteractionModalSubmit(t *testing.T) {
+	tests := []struct {
+		name       string
+		components string
+	}{
+		{"labels", `[
+			{"type": 18, "id": 1, "component": {"type": 4, "id": 2, "custom_id": "time", "value": "09:00"}},
+			{"type": 18, "id": 3, "component": {"type": 4, "id": 4, "custom_id": "tz", "value": "Asia/Tokyo"}}
+		]`},
+		{"action rows", `[
+			{"type": 1, "components": [{"type": 4, "custom_id": "time", "value": "09:00"}]},
+			{"type": 1, "components": [{"type": 4, "custom_id": "tz", "value": "Asia/Tokyo"}]}
+		]`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := DecodeInteraction(jsontext.Value(`{
+				"id": "1100", "application_id": "1200", "type": 5, "token": "tok",
+				"user": {"id": "1500", "username": "cuber"},
+				"data": {"custom_id": "reminder/custom", "components": ` + tt.components + `}
+			}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{"time": "09:00", "tz": "Asia/Tokyo"}
+			if got.Type != InteractionModalSubmit || got.Component.CustomID != "reminder/custom" || !maps.Equal(got.Component.Inputs, want) {
+				t.Errorf("interaction type %d, Component = %+v, want a modal submit of reminder/custom with %v", got.Type, got.Component, want)
+			}
+		})
+	}
+}
+
+// A slash command has no component data.
+func TestDecodeInteractionCommandHasNoComponent(t *testing.T) {
+	got, err := DecodeInteraction(jsontext.Value(`{
+		"id": "1100", "type": 2, "token": "tok", "user": {"id": "1500"},
+		"data": {"id": "1600", "name": "help", "type": 1}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Component.CustomID != "" || got.Component.Type != 0 || got.Component.Values != nil || got.Component.Inputs != nil {
+		t.Errorf("Component = %+v, want it empty", got.Component)
 	}
 }

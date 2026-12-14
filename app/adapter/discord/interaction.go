@@ -37,7 +37,19 @@ type Interaction struct {
 	ChannelID     int64
 	User          User // the member's user in a guild, the user in a DM
 	Locale        string
-	Data          CommandData // set for InteractionApplicationCommand
+	Data          CommandData   // set for InteractionApplicationCommand
+	Component     ComponentData // set for InteractionComponent and InteractionModalSubmit
+}
+
+// ComponentData is the component a user clicked or chose from, or the modal
+// they submitted.
+type ComponentData struct {
+	CustomID string
+	Type     ComponentType // the component used; 0 for a modal submit
+	Values   []string      // the options chosen in a select
+	// Inputs holds what the user typed in a modal, by each text input's
+	// custom ID.
+	Inputs map[string]string
 }
 
 // User is the person who started an interaction.
@@ -95,18 +107,19 @@ func (d CommandData) option[T any](name string) (v T, ok bool, err error) {
 }
 
 // interactionCreateResponse is the "d" of an INTERACTION_CREATE dispatch.
-// Discord sends member in a guild and user in a DM.
+// Discord sends member in a guild and user in a DM. Data is decoded once the
+// type is known, because its shape depends on it.
 type interactionCreateResponse struct {
-	ID            int64               `json:"id,string"`
-	ApplicationID int64               `json:"application_id,string"`
-	Type          InteractionType     `json:"type"`
-	Token         string              `json:"token"`
-	GuildID       int64               `json:"guild_id,string"`
-	ChannelID     int64               `json:"channel_id,string"`
-	Member        *memberResponse     `json:"member"`
-	User          *userResponse       `json:"user"`
-	Locale        string              `json:"locale"`
-	Data          commandDataResponse `json:"data"`
+	ID            int64           `json:"id,string"`
+	ApplicationID int64           `json:"application_id,string"`
+	Type          InteractionType `json:"type"`
+	Token         string          `json:"token"`
+	GuildID       int64           `json:"guild_id,string"`
+	ChannelID     int64           `json:"channel_id,string"`
+	Member        *memberResponse `json:"member"`
+	User          *userResponse   `json:"user"`
+	Locale        string          `json:"locale"`
+	Data          jsontext.Value  `json:"data"`
 }
 
 type memberResponse struct {
@@ -119,11 +132,34 @@ type userResponse struct {
 	GlobalName string `json:"global_name"`
 }
 
+// commandDataResponse is the "data" of a slash command or an autocomplete.
 type commandDataResponse struct {
-	ID      int64                   `json:"id,string"`
+	ID      int64                   `json:"id,string"` // the command's snowflake
 	Name    string                  `json:"name"`
 	Type    CommandType             `json:"type"`
 	Options []commandOptionResponse `json:"options"`
+}
+
+// componentDataResponse is the "data" of a component interaction (custom_id,
+// component_type, values) or of a modal submit (custom_id, components). Its
+// "id", when present, is the component's own integer, not a snowflake, so it
+// isn't read: decoding it as a command's ID would fail the whole interaction.
+type componentDataResponse struct {
+	CustomID      string                       `json:"custom_id"`
+	ComponentType ComponentType                `json:"component_type"`
+	Values        []string                     `json:"values"`
+	Components    []submittedComponentResponse `json:"components"`
+}
+
+// submittedComponentResponse is one component of a submitted modal. A Label
+// holds its input in component; an action row, the older layout, holds inputs
+// in components. A text input carries custom_id and value.
+type submittedComponentResponse struct {
+	Type       ComponentType                `json:"type"`
+	CustomID   string                       `json:"custom_id"`
+	Value      string                       `json:"value"`
+	Component  *submittedComponentResponse  `json:"component"`
+	Components []submittedComponentResponse `json:"components"`
 }
 
 type commandOptionResponse struct {
@@ -134,7 +170,8 @@ type commandOptionResponse struct {
 }
 
 // DecodeInteraction converts the data of an INTERACTION_CREATE event. It fails
-// if the interaction has no ID or token, since it could not be answered.
+// if the interaction has no ID or token, since it could not be answered, or if
+// its data doesn't decode as its type's.
 func DecodeInteraction(data jsontext.Value) (Interaction, error) {
 	var r interactionCreateResponse
 	if err := json.Unmarshal(data, &r, decodeOpts); err != nil {
@@ -151,7 +188,7 @@ func DecodeInteraction(data jsontext.Value) (Interaction, error) {
 	case r.User != nil:
 		u = *r.User
 	}
-	return Interaction{
+	in := Interaction{
 		ID:            r.ID,
 		ApplicationID: r.ApplicationID,
 		Type:          r.Type,
@@ -160,13 +197,56 @@ func DecodeInteraction(data jsontext.Value) (Interaction, error) {
 		ChannelID:     r.ChannelID,
 		User:          User(u),
 		Locale:        r.Locale,
-		Data: CommandData{
-			ID:      r.Data.ID,
-			Name:    r.Data.Name,
-			Type:    r.Data.Type,
-			Options: convertOptions(r.Data.Options),
-		},
-	}, nil
+	}
+	if len(r.Data) == 0 {
+		return in, nil
+	}
+	switch r.Type {
+	case InteractionApplicationCommand, InteractionAutocomplete:
+		var d commandDataResponse
+		if err := json.Unmarshal(r.Data, &d, decodeOpts); err != nil {
+			return Interaction{}, fmt.Errorf("discord: decode command data: %w", err)
+		}
+		in.Data = CommandData{ID: d.ID, Name: d.Name, Type: d.Type, Options: convertOptions(d.Options)}
+	case InteractionComponent, InteractionModalSubmit:
+		var d componentDataResponse
+		if err := json.Unmarshal(r.Data, &d, decodeOpts); err != nil {
+			return Interaction{}, fmt.Errorf("discord: decode component data: %w", err)
+		}
+		in.Component = ComponentData{
+			CustomID: d.CustomID,
+			Type:     d.ComponentType,
+			Values:   d.Values,
+			Inputs:   textInputs(d.Components),
+		}
+	}
+	return in, nil
+}
+
+// textInputs collects the text inputs of a submitted modal by custom ID,
+// wherever they sit: in a Label or in an action row. It returns nil when
+// there are none.
+func textInputs(comps []submittedComponentResponse) map[string]string {
+	var inputs map[string]string
+	var walk func(c submittedComponentResponse)
+	walk = func(c submittedComponentResponse) {
+		if c.Type == ComponentTextInput && c.CustomID != "" {
+			if inputs == nil {
+				inputs = make(map[string]string)
+			}
+			inputs[c.CustomID] = c.Value
+		}
+		if c.Component != nil {
+			walk(*c.Component)
+		}
+		for _, child := range c.Components {
+			walk(child)
+		}
+	}
+	for _, c := range comps {
+		walk(c)
+	}
+	return inputs
 }
 
 func convertOptions(opts []commandOptionResponse) []CommandOption {

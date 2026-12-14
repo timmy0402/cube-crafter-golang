@@ -3,6 +3,7 @@ package endpoints
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 
 	"cubecrafter/app/adapter/discord"
@@ -18,14 +19,15 @@ type CommandLogger interface {
 	LogCommand(ctx context.Context, name string) error
 }
 
-// LogCommands records every slash command by its top-level name. The write
-// runs on its own goroutine, so it never delays the reply.
-// A failure is logged and the command still runs.
+// LogCommands records every slash command by its name, with its subcommand
+// after an underscore if it has one: "help", "reminder_set". Components and
+// modals aren't recorded. The write runs on its own goroutine, so it never
+// delays the reply. A failure is logged and the command still runs.
 func LogCommands(cl CommandLogger, logger *slog.Logger) Middleware {
 	return func(next Handler) Handler {
 		return func(ctx context.Context, in *discord.Interaction) (*discord.InteractionCallbackRequest, error) {
 			if in.Type == discord.InteractionApplicationCommand {
-				name := in.Data.Name
+				name := strings.ReplaceAll(routeKey(in.Data), " ", "_")
 				go func() {
 					ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandLogTimeout)
 					defer cancel()

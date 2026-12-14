@@ -4,6 +4,9 @@ package command
 
 import (
 	"context"
+	"iter"
+	"maps"
+	"slices"
 
 	"cubecrafter/app/adapter/discord"
 	"cubecrafter/app/domain/puzzle"
@@ -12,10 +15,27 @@ import (
 )
 
 // Command is a slash command's definition, as registered with Discord, and
-// the handler the router sends it to.
+// the handlers the router sends it to: Handler for a command used on its own,
+// or one handler per subcommand, by the subcommand's name.
 type Command struct {
-	Definition discord.ApplicationCommandRequest
-	Handler    endpoints.Handler
+	Definition  discord.ApplicationCommandRequest
+	Handler     endpoints.Handler
+	Subcommands map[string]endpoints.Handler
+}
+
+// Routes yields the router keys of the command with their handlers: its name
+// for Handler, and "name subcommand" for each subcommand, in name order.
+func (c Command) Routes() iter.Seq2[string, endpoints.Handler] {
+	return func(yield func(string, endpoints.Handler) bool) {
+		if c.Handler != nil && !yield(c.Definition.Name, c.Handler) {
+			return
+		}
+		for _, sub := range slices.Sorted(maps.Keys(c.Subcommands)) {
+			if !yield(c.Definition.Name+" "+sub, c.Subcommands[sub]) {
+				return
+			}
+		}
+	}
 }
 
 // Deps is what the handlers need from the rest of the bot.

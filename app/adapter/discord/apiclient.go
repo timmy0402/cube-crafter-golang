@@ -173,6 +173,19 @@ func (c *Client) EditOriginalInteractionResponse(ctx context.Context, appID int6
 	return c.Do(req)
 }
 
+// CreateFollowupMessage sends another message for an interaction after its
+// reply: POST /webhooks/{app}/{token}. Discord returns 200 with the message.
+// A message with Files is sent as a multipart body.
+func (c *Client) CreateFollowupMessage(ctx context.Context, appID int64, token string, body MessageRequest) (*http.Response, error) {
+	u := apiURL + "/webhooks/" + strconv.FormatInt(appID, 10) + "/" + url.PathEscape(token)
+	body = withAttachments(body)
+	req, err := newMessageRequest(ctx, http.MethodPost, u, body, body.Files)
+	if err != nil {
+		return nil, err
+	}
+	return c.Do(req)
+}
+
 // BulkOverwriteGlobalCommands replaces every global command of the
 // application: PUT /applications/{app}/commands. Discord returns 200 with the
 // commands.

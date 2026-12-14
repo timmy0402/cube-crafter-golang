@@ -1,10 +1,11 @@
 package discord
 
+import "encoding/json/v2"
+
 // CallbackType is how an interaction is answered.
 type CallbackType int
 
-// Callback types for answering commands and components. A modal (9) needs its
-// own data shape and is added with the first modal.
+// Callback types for answering commands, components and modals.
 const (
 	// CallbackChannelMessage replies with a message.
 	CallbackChannelMessage CallbackType = 4
@@ -12,10 +13,13 @@ const (
 	// an edit of the original response.
 	CallbackDeferredChannelMessage CallbackType = 5
 	// CallbackDeferredUpdateMessage acknowledges a component click; the
-	// message it is on is edited later.
+	// message it is on is edited later, or not at all.
 	CallbackDeferredUpdateMessage CallbackType = 6
 	// CallbackUpdateMessage edits the message the component is on.
 	CallbackUpdateMessage CallbackType = 7
+	// CallbackModal shows a form. It answers a command or a component, never
+	// a modal submit, and can't follow a deferral.
+	CallbackModal CallbackType = 9
 )
 
 // MessageFlags is a bit set of message flags.
@@ -26,17 +30,35 @@ type MessageFlags int
 const MessageFlagEphemeral MessageFlags = 1 << 6
 
 // InteractionCallbackRequest is the body of
-// POST /interactions/{id}/{token}/callback.
+// POST /interactions/{id}/{token}/callback. Data is the message of a type 4
+// or 7; Modal is the form of a type 9. A type 5 or 6 carries neither.
 type InteractionCallbackRequest struct {
-	Type CallbackType    `json:"type"`
-	Data *MessageRequest `json:"data,omitzero"`
+	Type  CallbackType    `json:"type"`
+	Data  *MessageRequest `json:"data,omitzero"`
+	Modal *ModalRequest   `json:"-"`
+}
+
+// MarshalJSON sends Modal as the data of a modal callback.
+func (r InteractionCallbackRequest) MarshalJSON() ([]byte, error) {
+	if r.Modal != nil {
+		return json.Marshal(struct {
+			Type CallbackType  `json:"type"`
+			Data *ModalRequest `json:"data"`
+		}{r.Type, r.Modal})
+	}
+	type plain InteractionCallbackRequest // without this method
+	return json.Marshal(plain(r))
 }
 
 // MessageRequest is the content of a message the bot sends.
 type MessageRequest struct {
 	Content string         `json:"content,omitempty"`
 	Embeds  []EmbedRequest `json:"embeds,omitempty"` // at most 10
-	Flags   MessageFlags   `json:"flags,omitzero"`
+	// Components are the message's action rows, at most 5. On an edit, nil
+	// leaves the message's components as they are, and an empty, non-nil
+	// slice removes them all.
+	Components []ComponentRequest `json:"components,omitzero"`
+	Flags      MessageFlags       `json:"flags,omitzero"`
 	// Attachments lists the files uploaded with the message. The client fills
 	// it from Files; set Files instead.
 	Attachments []AttachmentRequest `json:"attachments,omitempty"`

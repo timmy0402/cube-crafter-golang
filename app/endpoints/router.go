@@ -24,7 +24,12 @@ const interactionTimeout = 15 * time.Minute
 
 // Handler answers one interaction. The router sends the returned reply as the
 // interaction callback, within Discord's 3 seconds. A handler that may take
-// longer calls Defer first, and its reply then replaces the "thinking…".
+// longer calls Defer first, and its reply then replaces the "thinking…", or,
+// for a component, the message the component is on.
+//
+// A reply is a message (Data), a modal (Modal), or, for a component, a bare
+// CallbackDeferredUpdateMessage, which acknowledges the click and changes
+// nothing.
 //
 // The router logs a returned error. With no reply, the user gets a generic
 // error reply instead. With a reply, the user gets that reply: a failure the
@@ -34,16 +39,20 @@ type Handler func(ctx context.Context, in *discord.Interaction) (*discord.Intera
 // Middleware wraps a Handler.
 type Middleware func(Handler) Handler
 
-// Responder sends an interaction callback, and edits the reply after a
-// deferral. *discord.Service satisfies it.
+// Responder sends an interaction callback, edits the reply after a deferral,
+// and sends follow-up messages. *discord.Service satisfies it.
 type Responder interface {
 	RespondInteraction(ctx context.Context, interactionID int64, token string, r discord.InteractionCallbackRequest) error
 	EditOriginalResponse(ctx context.Context, appID int64, token string, m discord.MessageRequest) error
+	SendFollowup(ctx context.Context, appID int64, token string, m discord.MessageRequest) error
 }
 
-// deferKey is the context key of the deferral of the interaction being
-// handled.
-type deferKey struct{}
+// Context keys of the interaction being handled.
+type (
+	deferKey      struct{} // its *deferral
+	followupsKey  struct{} // its *followups
+	pathValuesKey struct{} // the map of PathValue
+)
 
 // deferral acknowledges one interaction with a "thinking…" reply, at most
 // once.
@@ -70,16 +79,19 @@ func (d *deferral) state() (deferred bool, err error) {
 	return d.done, d.err
 }
 
-// Defer answers the interaction being handled with a public "thinking…"
-// reply, for a handler about to do something that can take longer than
-// Discord's 3 seconds, such as calling the Scrambler. The reply the handler
-// then returns replaces it, within the token's 15 minutes. Calls after the
-// first do nothing. Outside a handler the router runs, such as in a handler's
-// unit test, Defer does nothing and returns nil.
+// Defer acknowledges the interaction being handled at once, for a handler
+// about to do something that can take longer than Discord's 3 seconds, such
+// as calling the Scrambler or saving a solve. For a command it shows a public
+// "thinking…", which the reply the handler then returns replaces. For a
+// component it shows nothing, and the reply then edits the message the
+// component is on. Either way the reply must come within the token's 15
+// minutes. Calls after the first do nothing. Outside a handler the router
+// runs, such as in a handler's unit test, Defer does nothing and returns nil.
 //
 // After Defer, every reply is public: Discord keeps the visibility the
 // deferral set. So a handler refuses with an ephemeral reply before it
-// defers, and the router's own error reply after a deferral is public.
+// defers, and the router's own error reply after a deferral is public. A
+// modal can't follow a deferral.
 func Defer(ctx context.Context) error {
 	d, ok := ctx.Value(deferKey{}).(*deferral)
 	if !ok {
@@ -88,12 +100,52 @@ func Defer(ctx context.Context) error {
 	return d.do()
 }
 
-// Router dispatches slash commands by name and subcommand. Register every
-// route and middleware before the gateway starts: the router has no lock.
+// followups holds the messages a handler asked to send after its reply.
+type followups struct {
+	mu   sync.Mutex
+	msgs []discord.MessageRequest
+}
+
+func (f *followups) add(m discord.MessageRequest) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.msgs = append(f.msgs, m)
+}
+
+func (f *followups) take() []discord.MessageRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	msgs := f.msgs
+	f.msgs = nil
+	return msgs
+}
+
+// FollowUp asks the router to send m as another message once the handler's
+// reply has gone out, such as an offer shown under the reply. Unlike an edit,
+// a follow-up can be ephemeral when the reply is not. Nothing is sent if the
+// handler returns an error, or if its reply fails. Outside a handler the
+// router runs, FollowUp does nothing.
+func FollowUp(ctx context.Context, m discord.MessageRequest) {
+	if f, ok := ctx.Value(followupsKey{}).(*followups); ok {
+		f.add(m)
+	}
+}
+
+// PathValue returns the part of the custom ID that {name} matched in the
+// pattern of the component route being handled, or "" if there is none.
+func PathValue(ctx context.Context, name string) string {
+	values, _ := ctx.Value(pathValuesKey{}).(map[string]string)
+	return values[name]
+}
+
+// Router dispatches slash commands by name and subcommand, and components and
+// modal submits by custom ID. Register every route and middleware before the
+// gateway starts: the router has no lock.
 type Router struct {
 	responder  Responder
 	log        *slog.Logger
 	commands   map[string]Handler
+	components []componentRoute
 	middleware []Middleware
 }
 
@@ -120,6 +172,25 @@ func (r *Router) Command(key string, h Handler) {
 	r.commands[key] = h
 }
 
+// Component routes the component interactions and modal submits whose custom
+// ID matches pattern to h. A pattern is a custom ID whose parts, between
+// slashes, are either literal or a name in braces: "timer/{id}/stop". {id}
+// matches any non-empty part without a slash. A last part written {name...}
+// matches the rest of the ID, slashes included: "reminder/time/{tz...}". The
+// handler reads what each name matched with PathValue. When several patterns
+// match, the one registered first wins. It panics on a malformed pattern, or
+// one registered twice.
+func (r *Router) Component(pattern string, h Handler) {
+	parts, err := parsePattern(pattern)
+	if err != nil {
+		panic(err)
+	}
+	if slices.ContainsFunc(r.components, func(c componentRoute) bool { return c.pattern == pattern }) {
+		panic("endpoints: component " + pattern + " registered twice")
+	}
+	r.components = append(r.components, componentRoute{pattern: pattern, parts: parts, h: h})
+}
+
 // HandleEvent satisfies gateway.Handler. It answers INTERACTION_CREATE and
 // ignores every other event. The gateway runs it on its own goroutine.
 func (r *Router) HandleEvent(ctx context.Context, ev gateway.Event) {
@@ -138,36 +209,86 @@ func (r *Router) HandleEvent(ctx context.Context, ev gateway.Event) {
 	r.handle(ctx, &in)
 }
 
+// route is the handler of one interaction, and how the router treats it.
+type route struct {
+	kind      string // "command" or "component", for the log
+	h         Handler
+	found     bool
+	values    map[string]string    // a component route's PathValues
+	unknown   string               // the reply when there is no handler
+	deferType discord.CallbackType // the callback Defer sends
+}
+
+// route finds the handler of in. ok is false for an interaction type the
+// router doesn't answer.
+func (r *Router) route(in *discord.Interaction) (rt route, log *slog.Logger, ok bool) {
+	switch in.Type {
+	case discord.InteractionApplicationCommand:
+		key := routeKey(in.Data)
+		h, found := r.commands[key]
+		return route{
+			kind:      "command",
+			h:         h,
+			found:     found,
+			unknown:   embed.UnknownCommand,
+			deferType: discord.CallbackDeferredChannelMessage,
+		}, r.log.With("command", key, "user", in.User.ID, "guild", in.GuildID, "interaction", in.ID), true
+	case discord.InteractionComponent, discord.InteractionModalSubmit:
+		rt := route{
+			kind:    "component",
+			unknown: embed.UnknownComponent,
+			// A component's deferral shows nothing and its reply edits the
+			// component's message. A modal submit has no message of its own
+			// to edit, so it shows "thinking…" like a command.
+			deferType: discord.CallbackDeferredUpdateMessage,
+		}
+		if in.Type == discord.InteractionModalSubmit {
+			rt.deferType = discord.CallbackDeferredChannelMessage
+		}
+		for _, c := range r.components {
+			if values, match := c.match(in.Component.CustomID); match {
+				rt.h, rt.values, rt.found = c.h, values, true
+				break
+			}
+		}
+		return rt, r.log.With("component", in.Component.CustomID, "user", in.User.ID, "guild", in.GuildID, "interaction", in.ID), true
+	}
+	return route{}, nil, false
+}
+
 func (r *Router) handle(ctx context.Context, in *discord.Interaction) {
-	if in.Type != discord.InteractionApplicationCommand {
+	rt, log, ok := r.route(in)
+	if !ok {
 		r.log.Warn("endpoints: unhandled interaction type", "type", in.Type, "interaction", in.ID)
 		return
 	}
 	start := time.Now()
-	key := routeKey(in.Data)
-	log := r.log.With("command", key, "user", in.User.ID, "guild", in.GuildID, "interaction", in.ID)
 
 	d := &deferral{send: func() error {
-		return r.responder.RespondInteraction(ctx, in.ID, in.Token, discord.InteractionCallbackRequest{
-			Type: discord.CallbackDeferredChannelMessage,
-		})
+		return r.responder.RespondInteraction(ctx, in.ID, in.Token, discord.InteractionCallbackRequest{Type: rt.deferType})
 	}}
+	follow := &followups{}
 	var (
-		reply  *discord.InteractionCallbackRequest
-		failed bool // reply is the router's own error reply
+		reply     *discord.InteractionCallbackRequest
+		failed    bool // reply is the router's own error reply
+		handlerOK bool // the handler returned a reply and no error
 	)
-	if h, ok := r.commands[key]; !ok {
-		log.Warn("endpoints: unknown command")
-		reply = ephemeral(embed.UnknownCommand)
+	if !rt.found {
+		log.Warn("endpoints: unknown " + rt.kind)
+		reply = ephemeral(rt.unknown)
 	} else {
+		hctx := context.WithValue(ctx, deferKey{}, d)
+		hctx = context.WithValue(hctx, followupsKey{}, follow)
+		hctx = context.WithValue(hctx, pathValuesKey{}, rt.values)
 		var err error
-		reply, err = r.run(context.WithValue(ctx, deferKey{}, d), h, in)
-		hasReply := reply != nil && reply.Data != nil
+		reply, err = r.run(hctx, rt.h, in)
+		hasReply := isReply(reply)
 		if err == nil && !hasReply {
 			err = errors.New("endpoints: handler returned no reply")
 		}
+		handlerOK = err == nil
 		if err != nil {
-			log.Error("endpoints: command failed", "err", err, "replied", hasReply)
+			log.Error("endpoints: "+rt.kind+" failed", "err", err, "replied", hasReply)
 			if !hasReply {
 				reply, failed = ephemeral(embed.CommandFailed), true
 			}
@@ -183,7 +304,7 @@ func (r *Router) handle(ctx context.Context, in *discord.Interaction) {
 		// can be sent.
 		log.Error("endpoints: defer interaction", "err", err)
 		return
-	default:
+	case reply.Data != nil:
 		msg := *reply.Data
 		if msg.Flags&discord.MessageFlagEphemeral != 0 {
 			if !failed {
@@ -192,12 +313,32 @@ func (r *Router) handle(ctx context.Context, in *discord.Interaction) {
 			msg.Flags &^= discord.MessageFlagEphemeral
 		}
 		err = r.responder.EditOriginalResponse(ctx, in.ApplicationID, in.Token, msg)
+	case reply.Modal != nil:
+		log.Error("endpoints: a modal can't follow a deferral")
+		handlerOK = false
+		err = r.responder.EditOriginalResponse(ctx, in.ApplicationID, in.Token, discord.MessageRequest{Content: embed.CommandFailed})
+	default:
+		// A bare acknowledgement after a deferral: the deferral already was
+		// one, so nothing changes.
 	}
 	if err != nil {
 		log.Error("endpoints: answer interaction", "err", err, "deferred", deferred)
 		return
 	}
+	if handlerOK {
+		for _, m := range follow.take() {
+			if err := r.responder.SendFollowup(ctx, in.ApplicationID, in.Token, m); err != nil {
+				log.Error("endpoints: send follow-up", "err", err)
+			}
+		}
+	}
 	log.Info("endpoints: interaction handled", "took", time.Since(start), "deferred", deferred)
+}
+
+// isReply reports whether a handler's reply is something the router can send:
+// a message, a modal, or a bare acknowledgement of a component.
+func isReply(r *discord.InteractionCallbackRequest) bool {
+	return r != nil && (r.Data != nil || r.Modal != nil || r.Type == discord.CallbackDeferredUpdateMessage)
 }
 
 // run calls h inside the middleware, turning a panic into an error so the
@@ -226,7 +367,7 @@ func routeKey(d discord.CommandData) string {
 	return strings.Join(parts, " ")
 }
 
-// ephemeral is a text reply only the user who used the command can see.
+// ephemeral is a text reply only the user who used the command sees.
 func ephemeral(content string) *discord.InteractionCallbackRequest {
 	return &discord.InteractionCallbackRequest{
 		Type: discord.CallbackChannelMessage,

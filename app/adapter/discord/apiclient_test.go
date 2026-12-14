@@ -385,3 +385,22 @@ func TestEditOriginalResendsFileAfter429(t *testing.T) {
 		t.Fatalf("bodies = %q, want the same multipart body, file included, sent twice", bodies)
 	}
 }
+
+func TestCreateFollowupMessage(t *testing.T) {
+	srv, last := recordingServer(t, http.StatusOK)
+	msg := MessageRequest{Content: "Want a daily reminder?", Flags: MessageFlagEphemeral}
+	resp, err := testClient(t, srv, "t").CreateFollowupMessage(t.Context(), 200, "tok-en", msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	want := recordedRequest{
+		method:      http.MethodPost,
+		path:        "/api/v10/webhooks/200/tok-en",
+		contentType: "application/json",
+		body:        `{"content":"Want a daily reminder?","flags":64}`,
+	}
+	if got := last(); got != want {
+		t.Fatalf("request = %+v, want %+v", got, want)
+	}
+}

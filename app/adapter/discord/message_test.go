@@ -1,0 +1,71 @@
+package discord
+
+import (
+	"encoding/json/v2"
+	"testing"
+)
+
+func TestInteractionCallbackRequestJSON(t *testing.T) {
+	tests := []struct {
+		name string
+		r    InteractionCallbackRequest
+		want string
+	}{
+		{
+			"message",
+			InteractionCallbackRequest{Type: CallbackUpdateMessage, Data: &MessageRequest{Content: "done"}},
+			`{"type":7,"data":{"content":"done"}}`,
+		},
+		{
+			"bare acknowledgement",
+			InteractionCallbackRequest{Type: CallbackDeferredUpdateMessage},
+			`{"type":6}`,
+		},
+		{
+			"modal",
+			InteractionCallbackRequest{Type: CallbackModal, Modal: &ModalRequest{
+				CustomID: "reminder/custom",
+				Title:    "Daily Reminder",
+				Components: []ComponentRequest{
+					LabelRequest{Label: "IANA Timezone", Component: TextInputRequest{CustomID: "tz", Style: TextInputShort, Required: true}},
+				},
+			}},
+			`{"type":9,"data":{"custom_id":"reminder/custom","title":"Daily Reminder","components":[{"type":18,"label":"IANA Timezone","component":{"type":4,"custom_id":"tz","style":1,"required":true}}]}}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := json.Marshal(tt.r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("JSON = %s\nwant   %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// On an edit, leaving Components nil keeps the message's buttons, while an
+// empty slice removes them: only the second sends "components".
+func TestMessageRequestComponentsNilOrEmpty(t *testing.T) {
+	tests := []struct {
+		name       string
+		components []ComponentRequest
+		want       string
+	}{
+		{"nil leaves them", nil, `{"content":"x"}`},
+		{"empty removes them", []ComponentRequest{}, `{"content":"x","components":[]}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := json.Marshal(MessageRequest{Content: "x", Components: tt.components})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("JSON = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}

@@ -1,12 +1,16 @@
 package command
 
 import (
+	"context"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"cubecrafter/app/adapter/discord"
+	"cubecrafter/app/endpoints"
 )
 
 // commandName is Discord's rule for a slash command name, minus the
@@ -30,14 +34,70 @@ func TestAllDefinitionsAreValid(t *testing.T) {
 		if d.Type != discord.CommandChatInput {
 			t.Errorf("%q: type %d, want a slash command", d.Name, d.Type)
 		}
-		if c.Handler == nil {
-			t.Errorf("%q: no handler", d.Name)
-		}
+		checkHandlers(t, c)
 		if seen[d.Name] {
 			t.Errorf("%q: defined twice", d.Name)
 		}
 		seen[d.Name] = true
 		checkOptions(t, d.Name, d.Options)
+	}
+}
+
+// checkHandlers checks that a command has either one handler or one per
+// subcommand, and that its subcommand handlers and its subcommand options
+// name the same subcommands.
+func checkHandlers(t *testing.T, c Command) {
+	t.Helper()
+	name := c.Definition.Name
+	var subs []string
+	for _, o := range c.Definition.Options {
+		if o.Type == discord.OptionSubCommand {
+			subs = append(subs, o.Name)
+		}
+	}
+	switch {
+	case len(subs) == 0 && c.Handler == nil:
+		t.Errorf("%q: no handler", name)
+	case len(subs) == 0 && len(c.Subcommands) != 0:
+		t.Errorf("%q: subcommand handlers but no subcommand options", name)
+	case len(subs) != 0 && c.Handler != nil:
+		t.Errorf("%q: has subcommands, so Discord never sends it alone, but has a Handler", name)
+	case len(subs) != 0:
+		slices.Sort(subs)
+		if got := slices.Sorted(maps.Keys(c.Subcommands)); !slices.Equal(got, subs) {
+			t.Errorf("%q: handlers for subcommands %q, want %q", name, got, subs)
+		}
+	}
+}
+
+func TestCommandRoutes(t *testing.T) {
+	h := func(context.Context, *discord.Interaction) (*discord.InteractionCallbackRequest, error) {
+		return nil, nil
+	}
+	tests := []struct {
+		name string
+		c    Command
+		want []string
+	}{
+		{"one handler", Command{Definition: discord.ApplicationCommandRequest{Name: "help"}, Handler: h}, []string{"help"}},
+		{"subcommands, in name order", Command{
+			Definition:  discord.ApplicationCommandRequest{Name: "reminder"},
+			Subcommands: map[string]endpoints.Handler{"show": h, "set": h, "disable": h},
+		}, []string{"reminder disable", "reminder set", "reminder show"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
+			for key, handler := range tt.c.Routes() {
+				if handler == nil {
+					t.Errorf("route %q has no handler", key)
+				}
+				got = append(got, key)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("Routes = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
