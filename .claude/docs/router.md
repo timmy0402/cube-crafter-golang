@@ -17,12 +17,14 @@ References:
 | `app/endpoints/router.go` | `Router` (`Command`, `Component`, `Use`, `HandleEvent`), `Handler`, `Middleware`, `Responder`, `Defer` (and its `deferral`), `FollowUp` (and `followups`), `PathValue`, `route` (finds the handler of one interaction), `isReply`, `routeKey`, and the error reply (ephemeral, unless the handler deferred). Package doc. |
 | `app/endpoints/pattern.go` | Component patterns: `componentRoute`, `patternPart`, `parsePattern`, `match`. |
 | `app/endpoints/middleware.go` | `CommandLogger` and `LogCommands`. |
-| `app/endpoints/command/command.go` | `Command` (definition, and `Handler` or `Subcommands`; `Routes` yields its router keys), `Deps` and the use-case interfaces it holds (`SolveHistory`, `PersonalBests`, `DeleteSolve`, `AdjustSolve`, `GetScramble`, `GetSessions`, `Leaderboard`) plus `ImagePreparer`, `All` (every command), `Definitions`, and the replies `embedReply`, `textReply` (public) and `ephemeralReply`. Package doc. |
-| `app/endpoints/command/options.go` | `puzzleOption` / `puzzleOptionOf` / `puzzleFrom` (the `puzzle` option, optional and 3x3 when left out unless a command sets `Required`) and `timeIDOption` / `timeIDFrom` (the required integer `timeid`). |
-| `app/endpoints/command/help.go`, `invite.go`, `time.go`, `personal_bests.go`, `delete_time.go`, `adjust_time.go`, `scramble.go`, `sessions.go`, `leaderboard.go` | One slash command each. |
-| `app/endpoints/embed/` | `embed.go` (colors), `help.go`, `invite.go`, `error.go` (`UnknownCommand`, `CommandFailed`, `UnknownComponent`), `solve.go` (the solve commands' embeds and messages, `Seconds`, `Mean`), `scramble.go` (`ScrambleFailed`, `TooManyScrambles`, the `/scramble` embed), `leaderboard.go` (`GuildOnly`, `NoDailySolvesToday`, the `/leaderboard` embed, which stops adding rows before a field passes Discord's 1,024 characters). |
+| `app/endpoints/command/command.go` | `Command` (definition, and `Handler` or `Subcommands`; `Routes` yields its router keys), `Deps` and the use-case interfaces it holds (`SolveHistory`, `PersonalBests`, `DeleteSolve`, `AdjustSolve`, `GetScramble`, `GetSessions`, `Leaderboard`) plus `ImagePreparer` and `Timers` (the `*session.Store`), `All` (every command), `Definitions`, and the replies `embedReply`, `textReply` (public) and `ephemeralReply`. Package doc. |
+| `app/endpoints/command/options.go` | `puzzleOption` / `puzzleOptionOf` / `puzzleFrom` / `puzzleNamed` (the `puzzle` option, or another name such as `/stopwatch`'s `arg`, optional and 3x3 when left out unless a command sets `Required`) and `timeIDOption` / `timeIDFrom` (the required integer `timeid`). |
+| `app/endpoints/command/help.go`, `invite.go`, `time.go`, `personal_bests.go`, `delete_time.go`, `adjust_time.go`, `scramble.go`, `sessions.go`, `leaderboard.go`, `stopwatch.go` | One slash command each. `stopwatch.go` also has `newTimer`, which `/scramble` uses for its timer. |
+| `app/endpoints/component/` | Component routes: `component.go` (`Route`, `Deps`, `All`, the `RecordSolve` and `MessageEditor` interfaces, reply helpers), `timer.go` (the timer's buttons, routes and timeout edit). See `timer.md`. |
+| `app/endpoints/session/` | The timers kept in memory: `Store`, `Timer`, its states and refusals. See `timer.md`. |
+| `app/endpoints/embed/` | `embed.go` (colors), `help.go`, `invite.go`, `error.go` (`UnknownCommand`, `CommandFailed`, `UnknownComponent`), `solve.go` (the solve commands' embeds and messages, `Seconds`, `Mean`), `scramble.go` (`ScrambleFailed`, `TooManyScrambles`, the `/scramble` embed), `leaderboard.go` (`GuildOnly`, `NoDailySolvesToday`, the `/leaderboard` embed, which stops adding rows before a field passes Discord's 1,024 characters), `timer.go` (every timer string and embed). |
 | `app/adapter/discord/interaction.go` | Received: the wire type `interactionCreateResponse`, whose `data` stays raw until the type is known, then `commandDataResponse` (commands, autocomplete) or `componentDataResponse` (components, modal submits) with `submittedComponentResponse`, and the bot types `Interaction`, `User`, `CommandData`, `CommandOption`, `ComponentData` (`CustomID`, `Type`, `Values`, `Inputs`). `DecodeInteraction`, `textInputs`. `CommandData.StringOption` and `IntOption`. `InteractionType` constants. |
-| `app/adapter/discord/message.go` | Sent: `InteractionCallbackRequest` (with `Modal`, and a `MarshalJSON` that sends it as `data`), `MessageRequest` (with `Components`, `Attachments` and `Files`), `AttachmentRequest`, `File`, `EmbedRequest`, `EmbedFieldRequest`, `EmbedImageRequest`. `CallbackType` 4–7 and 9, and `MessageFlagEphemeral`. |
+| `app/adapter/discord/message.go` | Sent: `InteractionCallbackRequest` (with `Modal`, and a `MarshalJSON` that sends it as `data`), `MessageRequest` (with `Components`, `Attachments` and `Files`), `AttachmentRequest`, `File`, `EmbedRequest`, `EmbedFieldRequest`, `EmbedImageRequest`, `EmbedFooterRequest`. `CallbackType` 4–7 and 9, and `MessageFlagEphemeral`. |
 | `app/adapter/discord/component.go` | Sent: `ComponentRequest` (the interface), `ActionRowRequest`, `ButtonRequest` (`ButtonStyle` 1–4), `EmojiRequest`, `StringSelectRequest`, `SelectOptionRequest`, `LabelRequest`, `TextInputRequest` (`TextInputStyle`), `ModalRequest`. `ComponentType` constants. Each component's `MarshalJSON` writes its `type`. |
 | `app/adapter/discord/command.go` | Sent: `ApplicationCommandRequest`, `CommandOptionRequest` (with `MinValue` / `MaxValue`), `OptionChoiceRequest`. `CommandType` and `OptionType` constants. |
 | `app/adapter/discord/apiclient.go` | Raw calls: `CreateInteractionResponse`, `EditOriginalInteractionResponse`, `CreateFollowupMessage`, `BulkOverwriteGlobalCommands`, `BulkOverwriteGuildCommands`, `ListGuildMembers`, `GetGuild`. `newMessageRequest` (JSON, or multipart with files), `withAttachments`, `newJSONRequest`. |
@@ -33,7 +35,7 @@ References:
 
 **Dependencies:**
 - `endpoints` imports `discord` for its types, `gateway` for `Event`, and `embed` for text.
-- `command` imports `endpoints`, `discord`, `embed`, `usecase` (for the input and result types) and `domain/puzzle`. `embed` imports `discord` and the domain.
+- `command` imports `endpoints`, `discord`, `embed`, `usecase` (for the input and result types), `domain/puzzle`, and `component` and `session` for the timer. `component` imports `endpoints`, `discord`, `embed`, `session`, `usecase` and the domain, never `command`. `session` imports only the domain. `embed` imports `discord` and the domain.
 - `discord` never imports `endpoints`.
 - The router reaches Discord and the database only through interfaces: `Responder` and `CommandLogger`. The handlers reach the use cases through the interfaces in `Deps`. `cmd/main.go` is the only place that chooses `*discord.Service`, `*postgres.Client` and the `*usecase.…` types for them.
 
@@ -53,6 +55,7 @@ commands := command.All(command.Deps{
     Leaderboard: usecase.NewLeaderboard(
         discord.NewMemberCache(discordService, memberCacheTTL), db, usecase.ClockFunc(time.Now)),
     ScrambleImage: imaging.Prepare,
+    Timers:        timers, // session.NewStore(session.IdleTimeout, component.TimerExpired(discordService, logger))
 })
 err := discordService.RegisterCommands(ctx, appID, devGuildID, command.Definitions(commands)) // 0 = global
 
@@ -62,6 +65,9 @@ for _, c := range commands {
     for key, h := range c.Routes() { // "help"; or "reminder set", "reminder show", …
         router.Command(key, h)
     }
+}
+for _, rt := range component.All(component.Deps{Timers: timers, RecordSolve: usecase.NewRecordSolve(txm)}) {
+    router.Component(rt.Pattern, rt.Handler) // "timer/{id}/start", …
 }
 gateway.Options{ /* … */ Handler: router.HandleEvent }
 ```
@@ -149,12 +155,12 @@ A `Command` with subcommands sets `Subcommands` (handlers by subcommand name) in
 Built in phase 5, step 5.1. A button click or a select choice arrives as type 3 (`MESSAGE_COMPONENT`), a submitted form as type 5 (`MODAL_SUBMIT`). Both carry the `custom_id` the bot gave the component or the modal, and the router dispatches on it.
 
 - **Patterns.** `router.Component("timer/{id}/stop", h)`. A pattern's parts, between slashes, are literal or a name in braces. `{id}` matches one non-empty part without a slash. A last part written `{tz...}` matches the rest of the ID, slashes included, for values such as time zones (`reminder/time/{tz...}` matches `reminder/time/America/New_York`). The handler reads the parts with `endpoints.PathValue(ctx, "id")`, as `http.Request.PathValue` does. When several patterns match, the first registered wins. A `custom_id` is at most 100 characters, and no two components of one message may share one.
-- **The state of a component can live in its `custom_id`.** A route that needs nothing else (algorithm paging, the reminder flow) keeps no server-side state, so its buttons survive a restart. Only the timer keeps a session (phase 5, step 5.2).
+- **The state of a component can live in its `custom_id`.** A route that needs nothing else (algorithm paging, the reminder flow) keeps no server-side state, so its buttons survive a restart. Only the timer keeps a session (`app/endpoints/session`, built in step 5.2; see `timer.md`), so its buttons answer "This timer is no longer active." after a restart.
 - **No route** (a button from an older version, or one whose state is gone) gets the ephemeral `embed.UnknownComponent`, "This button is no longer active.", instead of Discord's "This interaction failed".
 - **What arrives:** `in.Component` holds `CustomID`, `Type` (the component used; 0 for a modal submit), `Values` (a select's choices) and `Inputs` (a modal's text inputs by their `custom_id`). `DecodeInteraction` reads `data` by the interaction's type, because the two shapes clash on `id`: a command's is a snowflake string, a component's an integer (Discord's button example: `"id": 2`). One struct read with `json:"id,string"` failed on every such click, and the router dropped it; found in the 2026-12-13 review of step 5.1, before anything sent a button. `in.User` is the person who clicked, not the one who used the command: a handler that belongs to one user checks it.
 - **What is sent:** `MessageRequest.Components` holds up to 5 `ActionRowRequest`s, each with up to 5 `ButtonRequest`s or one `StringSelectRequest` (at most 25 options). On an edit, **nil leaves the message's components as they are**, and an **empty, non-nil slice removes them** (the field is `omitzero`, so only the second sends `"components": []`). Each component type writes its own `type` in `MarshalJSON`, so a caller never sets it.
 - **Modals.** A reply of type 9 carries a `ModalRequest`: a `custom_id`, a title of at most 45 characters, and 1–5 `LabelRequest`s, each holding a `TextInputRequest`. Discord: "Action Row with Text Inputs in modals are now deprecated" and "all Text Inputs should be placed inside a Label component", so the bot sends Labels. `DecodeInteraction` reads the submitted values from Labels and, in case Discord sends the older layout, from action rows.
-- **Not in the docs, to confirm live:** what an edit does with fields it leaves out (expected: unchanged), and that `"components": []` removes the buttons. Discord's webhook page only says "All parameters to this endpoint are optional and nullable". The attachment rules (see Deferral) are in the docs.
+- **Not in the docs, confirmed live on 2026-12-13** (the timer's live check): an edit leaves the fields it doesn't send as they are (the timeout edit sends only `content` and `components`, and the "Timer Started!" embed and the `/scramble` picture stayed), and `"components": []` removes the buttons (after Confirm and Delete). Discord's webhook page only says "All parameters to this endpoint are optional and nullable". The attachment rules (see Deferral) are in the docs.
 
 ### Follow-ups
 
@@ -210,7 +216,7 @@ On every start, before the gateway connects, `cmd/main.go` sends a **bulk overwr
 3. Add it to `All`. If it needs something from the rest of the bot (a use case, the app ID), add a field to `Deps`, and fill it in `cmd/main.go`.
 4. Add `<name>_test.go`. Run the handler (`runEmbedCommand` in `command_test.go` does it for a one-embed reply) and check the reply.
 5. If it has subcommands, define them as `OptionSubCommand` options and set `Subcommands` (a handler per subcommand name) instead of `Handler`. `Routes()` gives the router `"reminder set"`, `"reminder show"`, ….
-6. If it sends buttons, a select or a modal, register their patterns with `router.Component` in `cmd/main.go`, next to the commands, and give each component a `custom_id` its pattern matches.
+6. If it sends buttons, a select or a modal, put them in `app/endpoints/component/<name>.go`: the builder of each component (with its `custom_id`) next to the route whose pattern reads it, returned from `All`. `cmd/main.go` registers every route `component.All` returns.
 
 ## REST and errors
 
@@ -249,14 +255,16 @@ go test ./app/endpoints/... ./app/adapter/discord/ ./app/platform/config/
 | `endpoints/middleware_test.go` | `reminder set` is logged as `reminder_set`; a failed write still replies; the write's context outlives the interaction's; component clicks aren't logged. |
 | `endpoints/mock_test.go` | Helpers only: `fakeResponder` (callbacks, edits, follow-ups, and their `order`), `fakeCommandLogger`, `commandEvent` / `componentEvent` / `interactionEvent` (an `INTERACTION_CREATE` in a guild), `contentReply`, `discardLogger`. |
 | `command/sessions_test.go` | `puzzle` required with the six cubes, `count` a required integer 1–10; the scrambles joined by blank lines after a deferral; too many scrambles refused ephemerally **with no deferral** and no use case call; the Scrambler down; too long for a message fails; other errors. |
-| `command/scramble_test.go` | `puzzle` required with 11 choices; after a deferral, the azure embed "Your PYRA Scramble" with `attachment://rubiks_cube.png` and the prepared picture as the file; the Scrambler down sends `ScrambleFailed` with no file; a picture that can't be prepared fails. |
+| `command/scramble_test.go` | `puzzle` required with 11 choices; after a deferral, the azure embed "Your PYRA Scramble" with `attachment://rubiks_cube.png`, the prepared picture as the file, and a new timer's buttons (its owner, puzzle and the command's token); the Scrambler down sends `ScrambleFailed` with no file and no buttons; a picture that can't be prepared fails. |
+| `command/stopwatch_test.go` | `arg` optional with 11 choices; a public type 4 with the prompt and a new Ready timer, 3x3 when `arg` is left out. |
+| `component/timer_test.go`, `session/session_test.go` | The timer: see `timer.md`, "Testing". |
 | `command/leaderboard_test.go` | After a deferral, the embed with the server's name and the times, for the interaction's guild; no entries is a public text in the edit; in a DM, an ephemeral `GuildOnly` **with no deferral** and no use case call; a use case error edits in the public `CommandFailed`. |
 | `command/command_test.go` | Every definition is valid for Discord (names, descriptions, and every option: name, description, required before optional, at most 25 choices), names are unique, each command has a handler or exactly one per subcommand option (`checkHandlers`), `Definitions` keeps order; `Routes` yields `name`, or `name sub` per subcommand in name order; the helpers `find` and `runEmbedCommand`. |
 | `command/help_test.go`, `invite_test.go` | Public type-4 reply with one embed; title, color, the 11 `/help` fields (none inline), and the invite link with the app ID. |
 | `command/time_test.go` | The `puzzle` option (11 choices, pyraminx → `PYRA`); 3x3 when left out; no user row and no history answered ephemerally; the embed's title, color and three inline fields (`+2` shown with its 2 s, DNF with its stopped time, a DNF average, N/A); a use case error and an unknown puzzle are errors. |
 | `command/personal_bests_test.go` | No user row and no bests answered ephemerally; the gold embed, with N/A for an unset best and no inline field. |
 | `command/delete_time_test.go`, `adjust_time_test.go` | `timeid` a required integer, `operation`'s two choices; the input passed to the use case; the public confirmation; each refusal mapped to its ephemeral message (wrapped errors too); the two `+2` refusals differ; a use case error, a missing `timeid` and an unknown operation are errors, with no use case call. |
-| `command/mock_test.go` | Helpers only: the seven fake use cases, `commandIn`, `strOpt`, `intOpt`, `run`, `wantText`, `wantEmbed`, `optionNamed`, and `route` (in server `testGuildID`) and `routeDM` with `recordingResponder` (a command through a real router, every route of `Routes()`, recording callbacks, edits and follow-ups in order). |
+| `command/mock_test.go` | Helpers only: the seven fake use cases, `newTimers` and `wantNewTimer` (a reply's timer buttons, and the timer they name), `commandIn`, `strOpt`, `intOpt`, `run`, `wantText`, `wantEmbed`, `optionNamed`, and `route` (in server `testGuildID`) and `routeDM` with `recordingResponder` (a command through a real router, every route of `Routes()`, recording callbacks, edits and follow-ups in order). |
 | `embed/solve_test.go` | `Seconds` (padding, over a minute), `Mean` (DNF), how a `+2` and a DNF are shown, both `/adjust_time` confirmations. |
 | `embed/leaderboard_test.go` | The whole embed (title, blue, inline Name and Time, `+2` and DNF shown as in `/time`, order kept); the field limit: a row ending exactly at 1,024 characters is kept, the next is cut, and the description says "…and 2 more." |
 | `discord/interaction_test.go` | User from `member.user` in a server and from `user` in a DM; snowflakes; nested subcommand options with raw values; bad JSON, no ID, no token. `StringOption` / `IntOption`: found, left out, below a subcommand, and the wrong JSON type. Components: a button's `custom_id` and type, a select's values, and both with a numeric `data.id` (Discord's own button example, `"id": 2`); a modal's inputs from Labels and from action rows; a command has no component data. |
@@ -272,11 +280,20 @@ go test ./app/endpoints/... ./app/adapter/discord/ ./app/platform/config/
 
 Requires `config.yaml` with the **test bot's** `token` and `application_id`, and `dev_guild_id` set to the test server.
 
-1. `go run ./cmd`: the logs show `postgres pool ready`, then `commands registered scope=guild guild=… count=9`, then `gateway: all shards ready`.
+1. `go run ./cmd`: the logs show `postgres pool ready`, then `commands registered scope=guild guild=… count=10` (9 before `/stopwatch`), then `gateway: all shards ready`.
 2. In the test server, `/help` shows a blue embed with 11 fields, and `/invite` shows a green embed whose link opens the bot's install page. The link needs Default Install Settings on the test app (Installation page). Each logs `endpoints: interaction handled`.
 3. `SELECT command_name, usage_month, usage_count FROM command_track;` shows `help` and `invite`.
 4. The solve commands need solves in the dev database, which only the timer (phase 5) creates, and a refused command creates no user row (the refusal rolls back `EnsureUser`). The vault note `Testing/Solve Commands Live Check.md` has the seed (`Testing/Solve Commands SQL/seed-solves.sql`, run with `-v me=<Discord ID>` into `postgres18`'s `cubecrafter`), a 15-step script with every expected reply, and the queries that check the database afterwards. Rows inserted by SQL have no `user_stats` row, so `/personal_bests` says there are none until an adjust or a delete recomputes them. Run on 2026-12-12: every reply and the final database state matched.
 5. `/leaderboard` needs the **Server Members intent enabled on the test application** (Developer Portal, Bot page). Production's approval doesn't cover the test app, but a bot in under 100 servers only has to switch it on. Without it the reply is the public `CommandFailed`, and the log shows Discord's refusal of `GET /guilds/{guild}/members` (expected: a 403; note what it really is). With no entry today: the public "No daily solves found for today." Then insert a `daily_solves` row dated today (UTC) for your own user and one for a user who isn't in the server. Only yours shows, under "<server>'s Daily Leaderboard". A second `/leaderboard` within 5 minutes makes no member request, so its `took` is lower. Run on 2026-12-13: the test application already had the intent enabled; "no entries" (1.23 s), then the embed with only the owner's `14.34s (+2)` and not the non-member's faster 9.00 (1.07 s, a gap too small to prove the cache hit); `command_track` counted `leaderboard`; no warning or error. The test entries were deleted afterwards.
+
+6. **The timer** (step 5.2). `/stopwatch`: Start, Stop, +2, +2, DNF, Confirm, checking the message at each step, then the `solve_times` row (`raw_cs` and `penalty` apart) and the recomputed `user_stats`. A second account's click is refused privately; Stop before Start is refused. Six idle minutes disable the buttons under "Your timer session has timed out." A fast double Confirm writes one row; Delete is present on this timer. `/scramble` carries the buttons, and Start keeps the picture. After a restart, a click answers "This timer is no longer active." This run also settles the two edit rules above. **Run on 2026-12-13, everything as expected**, 51 interactions with no warning or error:
+   - 6 solves saved, each `raw_cs` matching the gap between the Start and Stop log lines (each line's time less its `took`) to the hundredth; a DNF kept its 11.61 raw, a +2 its 8.01. Bests recomputed (single 5.92, Ao5 11.70, checked by hand; Ao12 empty, every window having two DNFs). Gold with "New Personal Best Single!" twice and "…Ao5!" once.
+   - Delete and Cancel wrote nothing. Clicks answered in 190–670 ms, Confirms with their deferral in 320–650 ms; the first `/scramble` took 12.2 s (the Scrambler starting, 14.4).
+   - Two timeouts, each exactly 6:00 after the last click that changed the timer: one through the `/stopwatch` command's token (its only other click, Stop before Start, was refused and didn't restart the wait), one through a Start click's token. The owner saw the timed-out line, the buttons greyed out, and the "Timer Started!" embed and the picture kept.
+   - A fast double Confirm wrote one row, but only one Confirm reached the bot: Discord's client didn't send the second click while the first was pending. The store's own guard is covered by `TestTimerConfirmTwice`.
+   - A second account's Stop and Cancel on the owner's running timer were refused, and wrote nothing (no user row for that account).
+   - After a restart, Start on an older timer answered "This timer is no longer active." (1.41 s: the restarted bot's first REST call).
+   - `command_track` counted `stopwatch` and `scramble`.
 
 The member list's paging past 1,000 members and the DM refusal can't be seen on a small test server: their unit tests are the evidence.
 
@@ -284,9 +301,8 @@ DMs can't be checked live with `dev_guild_id`, because guild commands don't appe
 
 ## Not built yet
 
-Step 5.1 built the router side of components, modals, type-6 deferral, follow-ups and subcommands. Nothing sends a component yet. Still to come in phase 5:
+Step 5.1 built the router side of components, modals, type-6 deferral, follow-ups and subcommands; step 5.2 the timer (`timer.md`), the first component that is sent. Still to come in phase 5:
 
-- **The timer** (5.2): the session store, `RecordSolve`, `/stopwatch`, and the buttons on `/scramble`.
 - **`/reminder`** (5.3): the first command with `Subcommands`, and the select → modal flow.
 - **`/daily`** (5.4): the first `FollowUp`.
 - **`/oll` and `/pll`** (5.5): components whose state lives in the `custom_id`.

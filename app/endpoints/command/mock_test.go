@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 	"cubecrafter/app/adapter/discord/gateway"
 	"cubecrafter/app/domain/puzzle"
 	"cubecrafter/app/endpoints"
+	"cubecrafter/app/endpoints/session"
 	"cubecrafter/app/usecase"
 )
 
@@ -281,4 +283,48 @@ func (r *recordingResponder) onlyEdit(t *testing.T) discord.MessageRequest {
 		t.Fatalf("router sent %d edits, want 1", len(r.edits))
 	}
 	return r.edits[0]
+}
+
+// newTimers is an empty timer store whose timers never time out in a test.
+func newTimers() *session.Store {
+	return session.NewStore(session.IdleTimeout, nil)
+}
+
+// wantNewTimer checks that components are the buttons of a new timer in
+// timers, and returns that timer: Start, Stop and Cancel, whose custom IDs
+// name it.
+func wantNewTimer(t *testing.T, components []discord.ComponentRequest, timers *session.Store) session.Timer {
+	t.Helper()
+	if len(components) != 1 {
+		t.Fatalf("%d component rows, want 1", len(components))
+	}
+	row, ok := components[0].(discord.ActionRowRequest)
+	if !ok || len(row.Components) != 3 {
+		t.Fatalf("components = %+v, want one row of 3 buttons", components)
+	}
+	var labels []string
+	var id string
+	for i, c := range row.Components {
+		b, ok := c.(discord.ButtonRequest)
+		if !ok {
+			t.Fatalf("component %d is %T, want a button", i, c)
+		}
+		labels = append(labels, b.Label)
+		rest, ok := strings.CutPrefix(b.CustomID, "timer/")
+		if !ok {
+			t.Fatalf("custom ID %q, want a timer's", b.CustomID)
+		}
+		id, _, _ = strings.Cut(rest, "/")
+	}
+	if !slices.Equal(labels, []string{"Start", "Stop", "Cancel"}) {
+		t.Errorf("buttons %q, want Start, Stop, Cancel", labels)
+	}
+	tm, ok := timers.Get(id)
+	if !ok {
+		t.Fatalf("no timer %q in the store", id)
+	}
+	if tm.State != session.Ready {
+		t.Errorf("timer state %v, want Ready", tm.State)
+	}
+	return tm
 }

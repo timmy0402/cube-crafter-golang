@@ -99,7 +99,7 @@ Every time is a `time.Duration` holding a whole number of centiseconds.
 | +2 | `ErrAlreadyPlus2`, unchanged | DNF, `Raw` kept |
 | DNF | `ErrPlus2OnDNF`, unchanged | DNF (idempotent) |
 
-- **The guards apply to `/adjust_time` only.** The timer's review buttons (phase 5) toggle `Penalty` directly, as Python's do: `+2` pressed on a DNF switches it to +2.
+- **The guards apply to `/adjust_time` only.** The timer's review buttons (built in phase 5, `session.Store.TogglePlus2` / `ToggleDNF`) toggle the penalty, as Python's do, rebuilding the attempt with `NewAttempt(a.Raw, p)`: `+2` pressed on a DNF switches it to +2 (timer.md).
 - **`WithDNF` returns no error**, because it can't fail. The Build Plan sketched `(Attempt, error)`.
 
 ### `AverageOf(attempts, n)`

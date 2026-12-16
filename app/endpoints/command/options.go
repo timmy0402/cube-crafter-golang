@@ -27,10 +27,16 @@ func puzzleOptionOf(description string, ps []puzzle.Puzzle) discord.CommandOptio
 	}
 }
 
-// puzzleFrom returns the puzzle the user chose, or 3x3 if they left the
-// option out.
+// puzzleFrom returns the puzzle the user chose in the "puzzle" option, or
+// 3x3 if they left it out.
 func puzzleFrom(in *discord.Interaction) (puzzle.Puzzle, error) {
-	key, ok, err := in.Data.StringOption("puzzle")
+	return puzzleNamed(in, "puzzle")
+}
+
+// puzzleNamed returns the puzzle the user chose in the option called name, or
+// 3x3 if they left it out.
+func puzzleNamed(in *discord.Interaction, name string) (puzzle.Puzzle, error) {
+	key, ok, err := in.Data.StringOption(name)
 	if err != nil {
 		return 0, err
 	}

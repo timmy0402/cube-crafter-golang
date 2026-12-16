@@ -3,6 +3,7 @@ package usecase
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"maps"
 	"math"
 	"slices"
@@ -36,6 +37,11 @@ type statKey struct {
 	puzzle puzzle.Puzzle
 }
 
+type dailyKey struct {
+	userID int64
+	date   civil.Date
+}
+
 // fakeStore is an in-memory Store. It implements only the methods the solve
 // use cases call: the embedded Store is nil, so any other method panics.
 type fakeStore struct {
@@ -44,8 +50,9 @@ type fakeStore struct {
 	users  map[int64]user.User // by Discord ID
 	solves map[int64]storedSolve
 	stats  map[statKey]solve.PersonalBests
-	nextID int64    // the next user_id or time_id handed out
-	calls  []string // every method called, in order; kept on a rollback
+	daily  map[dailyKey]solve.Attempt // daily challenge entries
+	nextID int64                      // the next user_id or time_id handed out
+	calls  []string                   // every method called, in order; kept on a rollback
 }
 
 func newFakeStore() *fakeStore {
@@ -53,6 +60,7 @@ func newFakeStore() *fakeStore {
 		users:  make(map[int64]user.User),
 		solves: make(map[int64]storedSolve),
 		stats:  make(map[statKey]solve.PersonalBests),
+		daily:  make(map[dailyKey]solve.Attempt),
 		nextID: 1,
 	}
 }
@@ -118,6 +126,17 @@ func (s *fakeStore) AllSolveTimes(_ context.Context, userID int64, p puzzle.Puzz
 	return s.history(userID, p), nil
 }
 
+// InsertSolveTime stores the solve as newer than every solve before it, as
+// the adapter's now() dates it.
+func (s *fakeStore) InsertSolveTime(_ context.Context, userID int64, p puzzle.Puzzle, a solve.Attempt) (int64, error) {
+	s.calls = append(s.calls, "InsertSolveTime")
+	id := s.nextID
+	s.nextID++
+	a.ID, a.At = id, start.Add(time.Duration(id)*time.Minute)
+	s.solves[id] = storedSolve{userID: userID, puzzle: p, attempt: a}
+	return id, nil
+}
+
 func (s *fakeStore) GetSolveTime(_ context.Context, timeID int64) (solve.Attempt, int64, puzzle.Puzzle, bool, error) {
 	s.calls = append(s.calls, "GetSolveTime")
 	r, ok := s.solves[timeID]
@@ -149,6 +168,16 @@ func (s *fakeStore) UpsertUserStat(_ context.Context, userID int64, p puzzle.Puz
 	return nil
 }
 
+func (s *fakeStore) InsertDailySolve(_ context.Context, userID int64, d civil.Date, a solve.Attempt) error {
+	s.calls = append(s.calls, "InsertDailySolve")
+	k := dailyKey{userID, d}
+	if _, dup := s.daily[k]; dup {
+		return fmt.Errorf("fake: insert daily solve %s: %w", d, challenge.ErrAlreadyEntered)
+	}
+	s.daily[k] = a
+	return nil
+}
+
 // fakeTx runs fn on the store and counts the transactions. When fn fails it
 // puts the store's rows back as they were, as a rollback would.
 type fakeTx struct {
@@ -159,9 +188,9 @@ type fakeTx struct {
 func (f *fakeTx) WithTx(_ context.Context, fn func(tx Store) error) error {
 	f.count++
 	s := f.store
-	users, solves, stats, nextID := maps.Clone(s.users), maps.Clone(s.solves), maps.Clone(s.stats), s.nextID
+	users, solves, stats, daily, nextID := maps.Clone(s.users), maps.Clone(s.solves), maps.Clone(s.stats), maps.Clone(s.daily), s.nextID
 	if err := fn(s); err != nil {
-		s.users, s.solves, s.stats, s.nextID = users, solves, stats, nextID
+		s.users, s.solves, s.stats, s.daily, s.nextID = users, solves, stats, daily, nextID
 		return err
 	}
 	return nil

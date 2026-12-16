@@ -11,6 +11,7 @@ import (
 	"cubecrafter/app/adapter/discord"
 	"cubecrafter/app/domain/puzzle"
 	"cubecrafter/app/endpoints"
+	"cubecrafter/app/endpoints/session"
 	"cubecrafter/app/usecase"
 )
 
@@ -51,6 +52,8 @@ type Deps struct {
 	// ScrambleImage turns a scramble's picture, a base64 PNG from the
 	// Scrambler, into the PNG /scramble sends.
 	ScrambleImage ImagePreparer
+	// Timers holds the timers /stopwatch and /scramble show.
+	Timers *session.Store
 }
 
 // ImagePreparer turns a scramble's picture, a base64 PNG, into the PNG the bot
@@ -92,9 +95,10 @@ func All(deps Deps) []Command {
 		personalBests(deps.PersonalBests),
 		deleteTime(deps.DeleteSolve),
 		adjustTime(deps.AdjustSolve),
-		scramble(deps.GetScramble, deps.ScrambleImage),
+		scramble(deps.GetScramble, deps.ScrambleImage, deps.Timers),
 		sessions(deps.GetSessions),
 		leaderboard(deps.Leaderboard),
+		stopwatch(deps.Timers),
 	}
 }
 

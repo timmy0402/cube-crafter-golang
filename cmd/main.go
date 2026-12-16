@@ -18,6 +18,8 @@ import (
 	"cubecrafter/app/adapter/scrambler"
 	"cubecrafter/app/endpoints"
 	"cubecrafter/app/endpoints/command"
+	"cubecrafter/app/endpoints/component"
+	"cubecrafter/app/endpoints/session"
 	platformconfig "cubecrafter/app/platform/config"
 	"cubecrafter/app/usecase"
 )
@@ -96,6 +98,8 @@ func run(logger *slog.Logger) error {
 			members.Stop()
 		})
 	})
+	// Timers live only in memory: a restart loses them.
+	timers := session.NewStore(session.IdleTimeout, component.TimerExpired(discordService, logger))
 	commands := command.All(command.Deps{
 		AppID:         appID,
 		SolveHistory:  usecase.NewSolveHistory(db, db),
@@ -106,6 +110,7 @@ func run(logger *slog.Logger) error {
 		GetSessions:   usecase.NewGetSessions(scrambles),
 		Leaderboard:   usecase.NewLeaderboard(members, db, usecase.ClockFunc(time.Now)),
 		ScrambleImage: imaging.Prepare,
+		Timers:        timers,
 	})
 	if err := discordService.RegisterCommands(ctx, appID, devGuildID, command.Definitions(commands)); err != nil {
 		return fmt.Errorf("register commands: %w", err)
@@ -122,6 +127,9 @@ func run(logger *slog.Logger) error {
 		for key, h := range c.Routes() {
 			router.Command(key, h)
 		}
+	}
+	for _, rt := range component.All(component.Deps{Timers: timers, RecordSolve: usecase.NewRecordSolve(txm)}) {
+		router.Component(rt.Pattern, rt.Handler)
 	}
 
 	options := gateway.Options{

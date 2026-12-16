@@ -75,7 +75,7 @@ func (uc *AdjustSolve) Execute(ctx context.Context, in AdjustSolveInput) (Adjust
 		if err := tx.UpdateSolveTime(ctx, in.TimeID, after); err != nil {
 			return err
 		}
-		if err := recomputeBests(ctx, tx, u.ID, p); err != nil {
+		if _, err := recomputeBests(ctx, tx, u.ID, p); err != nil {
 			return err
 		}
 		res = AdjustSolveResult{Before: before, After: after}

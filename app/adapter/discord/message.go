@@ -88,11 +88,17 @@ type EmbedRequest struct {
 	Color       int                 `json:"color,omitzero"` // 0xRRGGBB
 	Fields      []EmbedFieldRequest `json:"fields,omitempty"`
 	Image       *EmbedImageRequest  `json:"image,omitzero"`
+	Footer      *EmbedFooterRequest `json:"footer,omitzero"`
 }
 
 // EmbedImageRequest is the large picture of an embed.
 type EmbedImageRequest struct {
 	URL string `json:"url"` // https://… or attachment://<file name>
+}
+
+// EmbedFooterRequest is the small line at the bottom of an embed.
+type EmbedFooterRequest struct {
+	Text string `json:"text"` // at most 2,048 characters
 }
 
 // EmbedFieldRequest is one field of an embed. Name and Value are required.

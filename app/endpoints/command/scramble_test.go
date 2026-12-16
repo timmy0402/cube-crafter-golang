@@ -20,7 +20,7 @@ func fakeImage(got *string, out []byte, err error) ImagePreparer {
 }
 
 func TestScrambleDefinition(t *testing.T) {
-	d := scramble(&fakeGetScramble{}, nil).Definition
+	d := scramble(&fakeGetScramble{}, nil, nil).Definition
 	p := optionNamed(t, d, "puzzle")
 	if !p.Required || len(p.Choices) != 11 {
 		t.Errorf("puzzle option = required %v with %d choices, want required with all 11 puzzles", p.Required, len(p.Choices))
@@ -28,11 +28,12 @@ func TestScrambleDefinition(t *testing.T) {
 }
 
 // The scramble comes after a deferral, as an embed showing the prepared
-// picture, which is uploaded with it.
+// picture, which is uploaded with it, and the buttons of a timer for it.
 func TestScramble(t *testing.T) {
 	uc := &fakeGetScramble{res: usecase.Scramble{Text: "R U L' B", Image: "iVBOR-base64"}}
 	var gotImage string
-	rr := route(t, scramble(uc, fakeImage(&gotImage, []byte("prepared png"), nil)), `[{"name": "puzzle", "type": 3, "value": "PYRA"}]`)
+	timers := newTimers()
+	rr := route(t, scramble(uc, fakeImage(&gotImage, []byte("prepared png"), nil), timers), `[{"name": "puzzle", "type": 3, "value": "PYRA"}]`)
 
 	rr.wantCalls(t, "callback 5", "edit")
 	msg := rr.onlyEdit(t)
@@ -52,18 +53,24 @@ func TestScramble(t *testing.T) {
 	if uc.gotPuzzle != puzzle.Pyraminx || gotImage != "iVBOR-base64" {
 		t.Errorf("asked for %v and prepared %q, want PYRA and the Scrambler's picture", uc.gotPuzzle, gotImage)
 	}
+	// The timer answers through the command's token until a click replaces it.
+	tm := wantNewTimer(t, msg.Components, timers)
+	if tm.OwnerID != testUserID || tm.Username != testUsername || tm.Puzzle != puzzle.Pyraminx || tm.AppID != 200 || tm.Token != "tok" || tm.IsDaily() {
+		t.Errorf("timer = %+v, want the user's PYRA timer with the command's token, not a daily one", tm)
+	}
 }
 
 func TestScrambleScramblerDown(t *testing.T) {
 	uc := &fakeGetScramble{err: fmt.Errorf("scrambler: timeout: %w", usecase.ErrScramblerUnavailable)}
 	var gotImage string
-	rr := route(t, scramble(uc, fakeImage(&gotImage, nil, nil)), `[{"name": "puzzle", "type": 3, "value": "3x3"}]`)
+	timers := newTimers()
+	rr := route(t, scramble(uc, fakeImage(&gotImage, nil, nil), timers), `[{"name": "puzzle", "type": 3, "value": "3x3"}]`)
 
 	rr.wantCalls(t, "callback 5", "edit")
 	msg := rr.onlyEdit(t)
 	wantText(t, &msg, embed.ScrambleFailed, false)
-	if len(msg.Files) != 0 {
-		t.Errorf("files = %+v, want none", msg.Files)
+	if len(msg.Files) != 0 || msg.Components != nil {
+		t.Errorf("files = %+v, components = %+v; want neither: no scramble, no timer", msg.Files, msg.Components)
 	}
 }
 
@@ -71,7 +78,7 @@ func TestScrambleScramblerDown(t *testing.T) {
 func TestScrambleImageFails(t *testing.T) {
 	uc := &fakeGetScramble{res: usecase.Scramble{Text: "R", Image: "garbage"}}
 	var gotImage string
-	rr := route(t, scramble(uc, fakeImage(&gotImage, nil, errors.New("imaging: decode PNG"))), `[{"name": "puzzle", "type": 3, "value": "3x3"}]`)
+	rr := route(t, scramble(uc, fakeImage(&gotImage, nil, errors.New("imaging: decode PNG")), newTimers()), `[{"name": "puzzle", "type": 3, "value": "3x3"}]`)
 
 	msg := rr.onlyEdit(t)
 	wantText(t, &msg, embed.CommandFailed, false)

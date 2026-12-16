@@ -6,16 +6,18 @@ import (
 
 	"cubecrafter/app/adapter/discord"
 	"cubecrafter/app/endpoints"
+	"cubecrafter/app/endpoints/component"
 	"cubecrafter/app/endpoints/embed"
+	"cubecrafter/app/endpoints/session"
 	"cubecrafter/app/usecase"
 )
 
 // scrambleImageFile is the name of the picture uploaded with /scramble.
 const scrambleImageFile = "rubiks_cube.png"
 
-// scramble is /scramble: a scramble of the chosen puzzle, with its picture.
-// The Scrambler can be slow to start, so it defers first.
-func scramble(uc GetScramble, prepareImage ImagePreparer) Command {
+// scramble is /scramble: a scramble of the chosen puzzle, with its picture and
+// a timer for it. The Scrambler can be slow to start, so it defers first.
+func scramble(uc GetScramble, prepareImage ImagePreparer, timers *session.Store) Command {
 	opt := puzzleOption("Choose the scramble type")
 	opt.Required = true
 	return Command{
@@ -44,11 +46,13 @@ func scramble(uc GetScramble, prepareImage ImagePreparer) Command {
 			if err != nil {
 				return nil, err
 			}
+			t := newTimer(timers, in, p)
 			return &discord.InteractionCallbackRequest{
 				Type: discord.CallbackChannelMessage,
 				Data: &discord.MessageRequest{
-					Embeds: []discord.EmbedRequest{embed.Scramble(p, s.Text, scrambleImageFile)},
-					Files:  []discord.File{{Name: scrambleImageFile, Data: img}},
+					Embeds:     []discord.EmbedRequest{embed.Scramble(p, s.Text, scrambleImageFile)},
+					Files:      []discord.File{{Name: scrambleImageFile, Data: img}},
+					Components: component.TimerButtons(t),
 				},
 			}, nil
 		},

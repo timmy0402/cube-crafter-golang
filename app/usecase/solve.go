@@ -31,12 +31,12 @@ func ownedSolve(ctx context.Context, tx Store, userID, timeID int64) (solve.Atte
 }
 
 // recomputeBests writes the user's bests for puzzle p, computed from their
-// whole history. A write that changes a solve calls it in the same
-// transaction, after the change.
-func recomputeBests(ctx context.Context, tx Store, userID int64, p puzzle.Puzzle) error {
+// whole history, and returns that history, newest first. A write that changes
+// a solve calls it in the same transaction, after the change.
+func recomputeBests(ctx context.Context, tx Store, userID int64, p puzzle.Puzzle) ([]solve.Attempt, error) {
 	history, err := tx.AllSolveTimes(ctx, userID, p)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return tx.UpsertUserStat(ctx, userID, p, solve.BestsFrom(history))
+	return history, tx.UpsertUserStat(ctx, userID, p, solve.BestsFrom(history))
 }

@@ -37,6 +37,7 @@ func (uc *DeleteSolve) Execute(ctx context.Context, in DeleteSolveInput) error {
 		if err := tx.DeleteSolveTime(ctx, in.TimeID); err != nil {
 			return err
 		}
-		return recomputeBests(ctx, tx, u.ID, p)
+		_, err = recomputeBests(ctx, tx, u.ID, p)
+		return err
 	})
 }
