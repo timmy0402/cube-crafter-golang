@@ -7,11 +7,13 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"testing"
 	"time"
 
 	"cubecrafter/app/domain/challenge"
 	"cubecrafter/app/domain/civil"
 	"cubecrafter/app/domain/puzzle"
+	"cubecrafter/app/domain/reminder"
 	"cubecrafter/app/domain/solve"
 	"cubecrafter/app/domain/user"
 )
@@ -43,25 +45,32 @@ type dailyKey struct {
 }
 
 // fakeStore is an in-memory Store. It implements only the methods the solve
-// use cases call: the embedded Store is nil, so any other method panics.
+// and reminder use cases call: the embedded Store is nil, so any other method
+// panics.
 type fakeStore struct {
 	Store
 
-	users  map[int64]user.User // by Discord ID
-	solves map[int64]storedSolve
-	stats  map[statKey]solve.PersonalBests
-	daily  map[dailyKey]solve.Attempt // daily challenge entries
-	nextID int64                      // the next user_id or time_id handed out
-	calls  []string                   // every method called, in order; kept on a rollback
+	users     map[int64]user.User // by Discord ID
+	solves    map[int64]storedSolve
+	stats     map[statKey]solve.PersonalBests
+	daily     map[dailyKey]solve.Attempt  // daily challenge entries
+	reminders map[int64]reminder.Reminder // by user ID
+	nextID    int64                       // the next user_id, time_id or reminder_id handed out
+	calls     []string                    // every method called, in order; kept on a rollback
+
+	// reminderErr, when set, is what every reminder method returns, as a
+	// database that is down would.
+	reminderErr error
 }
 
 func newFakeStore() *fakeStore {
 	return &fakeStore{
-		users:  make(map[int64]user.User),
-		solves: make(map[int64]storedSolve),
-		stats:  make(map[statKey]solve.PersonalBests),
-		daily:  make(map[dailyKey]solve.Attempt),
-		nextID: 1,
+		users:     make(map[int64]user.User),
+		solves:    make(map[int64]storedSolve),
+		stats:     make(map[statKey]solve.PersonalBests),
+		daily:     make(map[dailyKey]solve.Attempt),
+		reminders: make(map[int64]reminder.Reminder),
+		nextID:    1,
 	}
 }
 
@@ -178,6 +187,55 @@ func (s *fakeStore) InsertDailySolve(_ context.Context, userID int64, d civil.Da
 	return nil
 }
 
+// UpsertDailyReminder stores the reminder as the adapter does: turned on and
+// never sent, keeping its ID when the user already has one.
+func (s *fakeStore) UpsertDailyReminder(_ context.Context, userID int64, sch reminder.Schedule) error {
+	s.calls = append(s.calls, "UpsertDailyReminder")
+	if s.reminderErr != nil {
+		return s.reminderErr
+	}
+	r, ok := s.reminders[userID]
+	if !ok {
+		r = reminder.Reminder{ID: s.nextID, UserID: userID}
+		s.nextID++
+	}
+	r.Schedule, r.Active, r.LastSent = sch, true, civil.Date{}
+	s.reminders[userID] = r
+	return nil
+}
+
+func (s *fakeStore) GetDailyReminder(_ context.Context, userID int64) (reminder.Reminder, bool, error) {
+	s.calls = append(s.calls, "GetDailyReminder")
+	if s.reminderErr != nil {
+		return reminder.Reminder{}, false, s.reminderErr
+	}
+	r, ok := s.reminders[userID]
+	return r, ok, nil
+}
+
+func (s *fakeStore) DisableDailyReminder(_ context.Context, userID int64) (bool, error) {
+	s.calls = append(s.calls, "DisableDailyReminder")
+	if s.reminderErr != nil {
+		return false, s.reminderErr
+	}
+	r, ok := s.reminders[userID]
+	if ok {
+		r.Active = false
+		s.reminders[userID] = r
+	}
+	return ok, nil
+}
+
+// schedule parses a reminder schedule, failing the test if it doesn't.
+func schedule(t *testing.T, hhmm, tz string) reminder.Schedule {
+	t.Helper()
+	s, err := reminder.ParseSchedule(hhmm, tz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
 // fakeTx runs fn on the store and counts the transactions. When fn fails it
 // puts the store's rows back as they were, as a rollback would.
 type fakeTx struct {
@@ -188,9 +246,9 @@ type fakeTx struct {
 func (f *fakeTx) WithTx(_ context.Context, fn func(tx Store) error) error {
 	f.count++
 	s := f.store
-	users, solves, stats, daily, nextID := maps.Clone(s.users), maps.Clone(s.solves), maps.Clone(s.stats), maps.Clone(s.daily), s.nextID
+	users, solves, stats, daily, reminders, nextID := maps.Clone(s.users), maps.Clone(s.solves), maps.Clone(s.stats), maps.Clone(s.daily), maps.Clone(s.reminders), s.nextID
 	if err := fn(s); err != nil {
-		s.users, s.solves, s.stats, s.daily, s.nextID = users, solves, stats, daily, nextID
+		s.users, s.solves, s.stats, s.daily, s.reminders, s.nextID = users, solves, stats, daily, reminders, nextID
 		return err
 	}
 	return nil

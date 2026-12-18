@@ -14,6 +14,7 @@ import (
 	"cubecrafter/app/adapter/discord"
 	"cubecrafter/app/adapter/discord/gateway"
 	"cubecrafter/app/domain/puzzle"
+	"cubecrafter/app/domain/reminder"
 	"cubecrafter/app/endpoints"
 	"cubecrafter/app/endpoints/session"
 	"cubecrafter/app/usecase"
@@ -187,6 +188,29 @@ func (f *fakeLeaderboard) Execute(_ context.Context, guildID int64) (usecase.Lea
 	f.gotGuild = guildID
 	f.calls++
 	return f.res, f.err
+}
+
+type fakeShowReminder struct {
+	r     reminder.Reminder
+	ok    bool
+	err   error
+	gotID int64
+}
+
+func (f *fakeShowReminder) Execute(_ context.Context, discordID int64) (reminder.Reminder, bool, error) {
+	f.gotID = discordID
+	return f.r, f.ok, f.err
+}
+
+type fakeDisableReminder struct {
+	found bool
+	err   error
+	gotID int64
+}
+
+func (f *fakeDisableReminder) Execute(_ context.Context, discordID int64) (bool, error) {
+	f.gotID = discordID
+	return f.found, f.err
 }
 
 // recordingResponder records what a router sends: in calls, "callback <type>",

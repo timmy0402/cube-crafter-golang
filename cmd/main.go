@@ -101,16 +101,18 @@ func run(logger *slog.Logger) error {
 	// Timers live only in memory: a restart loses them.
 	timers := session.NewStore(session.IdleTimeout, component.TimerExpired(discordService, logger))
 	commands := command.All(command.Deps{
-		AppID:         appID,
-		SolveHistory:  usecase.NewSolveHistory(db, db),
-		PersonalBests: usecase.NewShowPersonalBests(db, db),
-		DeleteSolve:   usecase.NewDeleteSolve(txm),
-		AdjustSolve:   usecase.NewAdjustSolve(txm),
-		GetScramble:   usecase.NewGetScramble(scrambles),
-		GetSessions:   usecase.NewGetSessions(scrambles),
-		Leaderboard:   usecase.NewLeaderboard(members, db, usecase.ClockFunc(time.Now)),
-		ScrambleImage: imaging.Prepare,
-		Timers:        timers,
+		AppID:           appID,
+		SolveHistory:    usecase.NewSolveHistory(db, db),
+		PersonalBests:   usecase.NewShowPersonalBests(db, db),
+		DeleteSolve:     usecase.NewDeleteSolve(txm),
+		AdjustSolve:     usecase.NewAdjustSolve(txm),
+		GetScramble:     usecase.NewGetScramble(scrambles),
+		GetSessions:     usecase.NewGetSessions(scrambles),
+		Leaderboard:     usecase.NewLeaderboard(members, db, usecase.ClockFunc(time.Now)),
+		ShowReminder:    usecase.NewShowReminder(db, db),
+		DisableReminder: usecase.NewDisableReminder(db, db),
+		ScrambleImage:   imaging.Prepare,
+		Timers:          timers,
 	})
 	if err := discordService.RegisterCommands(ctx, appID, devGuildID, command.Definitions(commands)); err != nil {
 		return fmt.Errorf("register commands: %w", err)
@@ -128,7 +130,11 @@ func run(logger *slog.Logger) error {
 			router.Command(key, h)
 		}
 	}
-	for _, rt := range component.All(component.Deps{Timers: timers, RecordSolve: usecase.NewRecordSolve(txm)}) {
+	for _, rt := range component.All(component.Deps{
+		Timers:      timers,
+		RecordSolve: usecase.NewRecordSolve(txm),
+		SetReminder: usecase.NewSetReminder(txm),
+	}) {
 		router.Component(rt.Pattern, rt.Handler)
 	}
 

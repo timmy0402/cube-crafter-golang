@@ -10,6 +10,7 @@ import (
 
 	"cubecrafter/app/adapter/discord"
 	"cubecrafter/app/domain/puzzle"
+	"cubecrafter/app/domain/reminder"
 	"cubecrafter/app/endpoints"
 	"cubecrafter/app/endpoints/session"
 	"cubecrafter/app/usecase"
@@ -49,6 +50,10 @@ type Deps struct {
 	GetScramble   GetScramble
 	GetSessions   GetSessions
 	Leaderboard   Leaderboard
+	// ShowReminder and DisableReminder answer /reminder show and disable;
+	// setting a reminder goes on in the component routes.
+	ShowReminder    ShowReminder
+	DisableReminder DisableReminder
 	// ScrambleImage turns a scramble's picture, a base64 PNG from the
 	// Scrambler, into the PNG /scramble sends.
 	ScrambleImage ImagePreparer
@@ -84,6 +89,12 @@ type (
 	Leaderboard interface {
 		Execute(ctx context.Context, guildID int64) (usecase.LeaderboardResult, error)
 	}
+	ShowReminder interface {
+		Execute(ctx context.Context, discordID int64) (r reminder.Reminder, ok bool, err error)
+	}
+	DisableReminder interface {
+		Execute(ctx context.Context, discordID int64) (found bool, err error)
+	}
 )
 
 // All returns every command the bot has.
@@ -99,6 +110,7 @@ func All(deps Deps) []Command {
 		sessions(deps.GetSessions),
 		leaderboard(deps.Leaderboard),
 		stopwatch(deps.Timers),
+		dailyReminder(deps.ShowReminder, deps.DisableReminder),
 	}
 }
 

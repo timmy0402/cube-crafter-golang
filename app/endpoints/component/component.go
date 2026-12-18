@@ -5,8 +5,10 @@ package component
 
 import (
 	"context"
+	"slices"
 
 	"cubecrafter/app/adapter/discord"
+	"cubecrafter/app/domain/reminder"
 	"cubecrafter/app/endpoints"
 	"cubecrafter/app/endpoints/session"
 	"cubecrafter/app/usecase"
@@ -23,11 +25,17 @@ type Route struct {
 type Deps struct {
 	Timers      *session.Store
 	RecordSolve RecordSolve
+	SetReminder SetReminder
 }
 
 // RecordSolve saves a timer's solve. *usecase.RecordSolve satisfies it.
 type RecordSolve interface {
 	Execute(ctx context.Context, in usecase.RecordSolveInput) (usecase.RecordSolveResult, error)
+}
+
+// SetReminder sets a user's daily reminder. *usecase.SetReminder satisfies it.
+type SetReminder interface {
+	Execute(ctx context.Context, in usecase.SetReminderInput) (reminder.Schedule, error)
 }
 
 // MessageEditor edits the original response of an interaction.
@@ -38,7 +46,10 @@ type MessageEditor interface {
 
 // All returns every component route.
 func All(deps Deps) []Route {
-	return timerRoutes(deps.Timers, deps.RecordSolve)
+	return slices.Concat(
+		timerRoutes(deps.Timers, deps.RecordSolve),
+		reminderRoutes(deps.SetReminder),
+	)
 }
 
 // update is a reply that changes the message the component is on: its embed,

@@ -17,12 +17,12 @@ References:
 | `app/endpoints/router.go` | `Router` (`Command`, `Component`, `Use`, `HandleEvent`), `Handler`, `Middleware`, `Responder`, `Defer` (and its `deferral`), `FollowUp` (and `followups`), `PathValue`, `route` (finds the handler of one interaction), `isReply`, `routeKey`, and the error reply (ephemeral, unless the handler deferred). Package doc. |
 | `app/endpoints/pattern.go` | Component patterns: `componentRoute`, `patternPart`, `parsePattern`, `match`. |
 | `app/endpoints/middleware.go` | `CommandLogger` and `LogCommands`. |
-| `app/endpoints/command/command.go` | `Command` (definition, and `Handler` or `Subcommands`; `Routes` yields its router keys), `Deps` and the use-case interfaces it holds (`SolveHistory`, `PersonalBests`, `DeleteSolve`, `AdjustSolve`, `GetScramble`, `GetSessions`, `Leaderboard`) plus `ImagePreparer` and `Timers` (the `*session.Store`), `All` (every command), `Definitions`, and the replies `embedReply`, `textReply` (public) and `ephemeralReply`. Package doc. |
+| `app/endpoints/command/command.go` | `Command` (definition, and `Handler` or `Subcommands`; `Routes` yields its router keys), `Deps` and the use-case interfaces it holds (`SolveHistory`, `PersonalBests`, `DeleteSolve`, `AdjustSolve`, `GetScramble`, `GetSessions`, `Leaderboard`, `ShowReminder`, `DisableReminder`) plus `ImagePreparer` and `Timers` (the `*session.Store`), `All` (every command), `Definitions`, and the replies `embedReply`, `textReply` (public) and `ephemeralReply`. Package doc. |
 | `app/endpoints/command/options.go` | `puzzleOption` / `puzzleOptionOf` / `puzzleFrom` / `puzzleNamed` (the `puzzle` option, or another name such as `/stopwatch`'s `arg`, optional and 3x3 when left out unless a command sets `Required`) and `timeIDOption` / `timeIDFrom` (the required integer `timeid`). |
-| `app/endpoints/command/help.go`, `invite.go`, `time.go`, `personal_bests.go`, `delete_time.go`, `adjust_time.go`, `scramble.go`, `sessions.go`, `leaderboard.go`, `stopwatch.go` | One slash command each. `stopwatch.go` also has `newTimer`, which `/scramble` uses for its timer. |
-| `app/endpoints/component/` | Component routes: `component.go` (`Route`, `Deps`, `All`, the `RecordSolve` and `MessageEditor` interfaces, reply helpers), `timer.go` (the timer's buttons, routes and timeout edit). See `timer.md`. |
+| `app/endpoints/command/help.go`, `invite.go`, `time.go`, `personal_bests.go`, `delete_time.go`, `adjust_time.go`, `scramble.go`, `sessions.go`, `leaderboard.go`, `stopwatch.go`, `reminder.go` | One slash command each. `stopwatch.go` also has `newTimer`, which `/scramble` uses for its timer. `reminder.go` is `/reminder`, the first command with `Subcommands`; its function is `dailyReminder`, because `reminder` is the domain package `command.go` imports. |
+| `app/endpoints/component/` | Component routes: `component.go` (`Route`, `Deps`, `All`, the `RecordSolve`, `SetReminder` and `MessageEditor` interfaces, reply helpers), `timer.go` (the timer's buttons, routes and timeout edit; see `timer.md`), `reminder.go` (the reminder flow: `presetZones`, `TimezonePicker`, `RemindMeButton`, the menu, the two forms and their routes; see "The reminder flow"). |
 | `app/endpoints/session/` | The timers kept in memory: `Store`, `Timer`, its states and refusals. See `timer.md`. |
-| `app/endpoints/embed/` | `embed.go` (colors), `help.go`, `invite.go`, `error.go` (`UnknownCommand`, `CommandFailed`, `UnknownComponent`), `solve.go` (the solve commands' embeds and messages, `Seconds`, `Mean`), `scramble.go` (`ScrambleFailed`, `TooManyScrambles`, the `/scramble` embed), `leaderboard.go` (`GuildOnly`, `NoDailySolvesToday`, the `/leaderboard` embed, which stops adding rows before a field passes Discord's 1,024 characters), `timer.go` (every timer string and embed). |
+| `app/endpoints/embed/` | `embed.go` (colors), `help.go`, `invite.go`, `error.go` (`UnknownCommand`, `CommandFailed`, `UnknownComponent`), `solve.go` (the solve commands' embeds and messages, `Seconds`, `Mean`), `scramble.go` (`ScrambleFailed`, `TooManyScrambles`, the `/scramble` embed), `leaderboard.go` (`GuildOnly`, `NoDailySolvesToday`, the `/leaderboard` embed, which stops adding rows before a field passes Discord's 1,024 characters), `timer.go` (every timer string and embed), `reminder.go` (every `/reminder` reply: `PickTimezone`, `InvalidReminderTime`, `UnknownTimezone`, `ReminderSet`, `ReminderSettings`, the "no reminder" and failure lines). |
 | `app/adapter/discord/interaction.go` | Received: the wire type `interactionCreateResponse`, whose `data` stays raw until the type is known, then `commandDataResponse` (commands, autocomplete) or `componentDataResponse` (components, modal submits) with `submittedComponentResponse`, and the bot types `Interaction`, `User`, `CommandData`, `CommandOption`, `ComponentData` (`CustomID`, `Type`, `Values`, `Inputs`). `DecodeInteraction`, `textInputs`. `CommandData.StringOption` and `IntOption`. `InteractionType` constants. |
 | `app/adapter/discord/message.go` | Sent: `InteractionCallbackRequest` (with `Modal`, and a `MarshalJSON` that sends it as `data`), `MessageRequest` (with `Components`, `Attachments` and `Files`), `AttachmentRequest`, `File`, `EmbedRequest`, `EmbedFieldRequest`, `EmbedImageRequest`, `EmbedFooterRequest`. `CallbackType` 4–7 and 9, and `MessageFlagEphemeral`. |
 | `app/adapter/discord/component.go` | Sent: `ComponentRequest` (the interface), `ActionRowRequest`, `ButtonRequest` (`ButtonStyle` 1–4), `EmojiRequest`, `StringSelectRequest`, `SelectOptionRequest`, `LabelRequest`, `TextInputRequest` (`TextInputStyle`), `ModalRequest`. `ComponentType` constants. Each component's `MarshalJSON` writes its `type`. |
@@ -54,8 +54,10 @@ commands := command.All(command.Deps{
     GetSessions:   usecase.NewGetSessions(scrambles),
     Leaderboard: usecase.NewLeaderboard(
         discord.NewMemberCache(discordService, memberCacheTTL), db, usecase.ClockFunc(time.Now)),
-    ScrambleImage: imaging.Prepare,
-    Timers:        timers, // session.NewStore(session.IdleTimeout, component.TimerExpired(discordService, logger))
+    ShowReminder:    usecase.NewShowReminder(db, db),
+    DisableReminder: usecase.NewDisableReminder(db, db),
+    ScrambleImage:   imaging.Prepare,
+    Timers:          timers, // session.NewStore(session.IdleTimeout, component.TimerExpired(discordService, logger))
 })
 err := discordService.RegisterCommands(ctx, appID, devGuildID, command.Definitions(commands)) // 0 = global
 
@@ -66,8 +68,12 @@ for _, c := range commands {
         router.Command(key, h)
     }
 }
-for _, rt := range component.All(component.Deps{Timers: timers, RecordSolve: usecase.NewRecordSolve(txm)}) {
-    router.Component(rt.Pattern, rt.Handler) // "timer/{id}/start", …
+for _, rt := range component.All(component.Deps{
+    Timers:      timers,
+    RecordSolve: usecase.NewRecordSolve(txm),
+    SetReminder: usecase.NewSetReminder(txm),
+}) {
+    router.Component(rt.Pattern, rt.Handler) // "timer/{id}/start", …, "reminder/time/{tz...}", …
 }
 gateway.Options{ /* … */ Handler: router.HandleEvent }
 ```
@@ -171,6 +177,26 @@ Built in phase 5, step 5.1. A button click or a select choice arrives as type 3 
 - **Only after success:** nothing is sent if the handler returned an error (even with its own reply) or if the reply failed. A failed follow-up logs `endpoints: send follow-up` and the interaction still counts as handled.
 - Outside the router (a handler's unit test) `FollowUp` does nothing: test a follow-up through `route` with `recordingResponder`, which records `"followup"` calls.
 
+### The reminder flow (`/reminder`)
+
+Built in phase 5, step 5.3: the first command with `Subcommands`, and the first select → modal flow. It only **stores** a reminder; phase 6's job sends the DMs.
+
+| Step | `custom_id` | Answer |
+|---|---|---|
+| `/reminder set`, or the "⏰ Remind me daily" button | `reminder/start` (the button; `/daily` sends it in step 5.4) | `component.TimezonePicker()`: an ephemeral type 4, "Pick your timezone:" and the menu |
+| A choice in the menu | `reminder/tz` | A listed zone: the form `reminder/time/{tz...}`, the zone in its ID, asking for the time. "Other": the form `reminder/custom`, asking for the time and the zone. A value the menu doesn't list is an error. |
+| The form sent | `reminder/time/{tz...}`, `reminder/custom` | `SetReminder`, then an ephemeral type 4: "Reminder set for **09:00** in **Europe/London**. …", "Invalid time. …", or "Unknown IANA timezone `…`. …" (the zone trimmed); a failed save "Couldn't save your reminder. …", returned with the error |
+| `/reminder show` / `disable` | — | An ephemeral type 4, no deferral: the settings ("**Daily reminder**", Time, Timezone, Status **On**/**Off**) or "No reminder set. …"; "now off" or "You don't have a reminder set yet. …"; a failure "Couldn't fetch/disable your reminder. …" with the error |
+
+- **No state between the menu and the form.** A listed zone travels in the form's `custom_id`, so the routes keep nothing in memory: the menu keeps working after a restart and never expires. Python's view stopped answering after 5 minutes. The longest listed form ID is 33 characters, within 100 (`TestPresetZones`).
+- **The menu lists 24 zones and "Other"**: 25, Discord's most (`presetZones`, Python's list and labels). Each listed zone is checked against the zone database in `TestPresetZones`, so a typo can't reach a user.
+- **The forms are Python's**: titled "Daily Reminder", the time input "Time (24h, HH:MM)" (placeholder `09:00`, 4–5 characters, so `9:00` gets through to be refused with its own line), the zone input "IANA Timezone" (placeholder `America/New_York`, at most 64). Each input sits in a Label.
+- **No owner check**: the menu and the forms are on ephemeral messages only their user sees, and the button opens a menu for whoever clicks it.
+- **After "Invalid time"** the user picks from the menu again: Discord doesn't allow a modal in answer to a modal submit ("Not available for `MODAL_SUBMIT` and `PING` interactions").
+- **Known limit, kept as in Python (decided 2026-12-16):** the menu still shows the zone chosen last, and **Discord's app sends nothing when that same zone is chosen again**. Seen live: after a refused Europe/London form, choosing Europe/London again reached no route; choosing another zone and then Europe/London opened the form. The workaround is that, or a new `/reminder set`. The fix considered and not taken: answer each form with a type 7 that updates the menu message (a refusal above a fresh menu, a success replacing it), which Discord allows for a modal opened from a component.
+- **The validator is the domain's** (`reminder.ParseSchedule`, time first, then zone). `SetReminder` calls it before its transaction, so a refused form writes nothing, not even a user row.
+- `/reminder` is logged as `reminder_set`, `reminder_show` or `reminder_disable` (the route key with `_`); the menu and the forms aren't logged, as components never are.
+
 ## Server members (`/leaderboard`)
 
 There is no membership table. `/leaderboard` asks Discord for the server's members when it runs, and the `Leaderboard` query matches their IDs against `users.discord_id` as one array parameter.
@@ -258,13 +284,15 @@ go test ./app/endpoints/... ./app/adapter/discord/ ./app/platform/config/
 | `command/scramble_test.go` | `puzzle` required with 11 choices; after a deferral, the azure embed "Your PYRA Scramble" with `attachment://rubiks_cube.png`, the prepared picture as the file, and a new timer's buttons (its owner, puzzle and the command's token); the Scrambler down sends `ScrambleFailed` with no file and no buttons; a picture that can't be prepared fails. |
 | `command/stopwatch_test.go` | `arg` optional with 11 choices; a public type 4 with the prompt and a new Ready timer, 3x3 when `arg` is left out. |
 | `component/timer_test.go`, `session/session_test.go` | The timer: see `timer.md`, "Testing". |
+| `component/reminder_test.go` | The menu: ephemeral, 25 options within Discord's lengths, values unique, "Other" last; every listed zone parses and its form ID fits in 100 characters; the button answers anyone with the menu; a listed zone opens `reminder/time/America/New_York` with one Label, "Other" `reminder/custom` with two; an unlisted value gets the router's `CommandFailed`; both forms' exact JSON (type 9, Labels of type 18 holding type-4 inputs); a submit of each form passes the user, time and zone to `SetReminder`, and each of the four replies, in Python's words. Helpers `choose`, `submit` (inputs inside Labels, as Discord sends them), `modal` and `fakeSetReminder` (parses as the use case does) in `component/mock_test.go`. |
+| `command/reminder_test.go` | Three subcommands in Python's order, and their three route keys; `set` answers with `TimezonePicker()`; `show` (none, on, off, a failure with its error) and `disable` (none, turned off, a failure with its error) in Python's words, ephemeral, for the user who asked. |
 | `command/leaderboard_test.go` | After a deferral, the embed with the server's name and the times, for the interaction's guild; no entries is a public text in the edit; in a DM, an ephemeral `GuildOnly` **with no deferral** and no use case call; a use case error edits in the public `CommandFailed`. |
 | `command/command_test.go` | Every definition is valid for Discord (names, descriptions, and every option: name, description, required before optional, at most 25 choices), names are unique, each command has a handler or exactly one per subcommand option (`checkHandlers`), `Definitions` keeps order; `Routes` yields `name`, or `name sub` per subcommand in name order; the helpers `find` and `runEmbedCommand`. |
 | `command/help_test.go`, `invite_test.go` | Public type-4 reply with one embed; title, color, the 11 `/help` fields (none inline), and the invite link with the app ID. |
 | `command/time_test.go` | The `puzzle` option (11 choices, pyraminx → `PYRA`); 3x3 when left out; no user row and no history answered ephemerally; the embed's title, color and three inline fields (`+2` shown with its 2 s, DNF with its stopped time, a DNF average, N/A); a use case error and an unknown puzzle are errors. |
 | `command/personal_bests_test.go` | No user row and no bests answered ephemerally; the gold embed, with N/A for an unset best and no inline field. |
 | `command/delete_time_test.go`, `adjust_time_test.go` | `timeid` a required integer, `operation`'s two choices; the input passed to the use case; the public confirmation; each refusal mapped to its ephemeral message (wrapped errors too); the two `+2` refusals differ; a use case error, a missing `timeid` and an unknown operation are errors, with no use case call. |
-| `command/mock_test.go` | Helpers only: the seven fake use cases, `newTimers` and `wantNewTimer` (a reply's timer buttons, and the timer they name), `commandIn`, `strOpt`, `intOpt`, `run`, `wantText`, `wantEmbed`, `optionNamed`, and `route` (in server `testGuildID`) and `routeDM` with `recordingResponder` (a command through a real router, every route of `Routes()`, recording callbacks, edits and follow-ups in order). |
+| `command/mock_test.go` | Helpers only: the nine fake use cases, `newTimers` and `wantNewTimer` (a reply's timer buttons, and the timer they name), `commandIn`, `strOpt`, `intOpt`, `run`, `wantText`, `wantEmbed`, `optionNamed`, and `route` (in server `testGuildID`) and `routeDM` with `recordingResponder` (a command through a real router, every route of `Routes()`, recording callbacks, edits and follow-ups in order). |
 | `embed/solve_test.go` | `Seconds` (padding, over a minute), `Mean` (DNF), how a `+2` and a DNF are shown, both `/adjust_time` confirmations. |
 | `embed/leaderboard_test.go` | The whole embed (title, blue, inline Name and Time, `+2` and DNF shown as in `/time`, order kept); the field limit: a row ending exactly at 1,024 characters is kept, the next is cut, and the description says "…and 2 more." |
 | `discord/interaction_test.go` | User from `member.user` in a server and from `user` in a DM; snowflakes; nested subcommand options with raw values; bad JSON, no ID, no token. `StringOption` / `IntOption`: found, left out, below a subcommand, and the wrong JSON type. Components: a button's `custom_id` and type, a select's values, and both with a numeric `data.id` (Discord's own button example, `"id": 2`); a modal's inputs from Labels and from action rows; a command has no component data. |
@@ -280,7 +308,7 @@ go test ./app/endpoints/... ./app/adapter/discord/ ./app/platform/config/
 
 Requires `config.yaml` with the **test bot's** `token` and `application_id`, and `dev_guild_id` set to the test server.
 
-1. `go run ./cmd`: the logs show `postgres pool ready`, then `commands registered scope=guild guild=… count=10` (9 before `/stopwatch`), then `gateway: all shards ready`.
+1. `go run ./cmd`: the logs show `postgres pool ready`, then `commands registered scope=guild guild=… count=11` (10 before `/reminder`, 9 before `/stopwatch`), then `gateway: all shards ready`.
 2. In the test server, `/help` shows a blue embed with 11 fields, and `/invite` shows a green embed whose link opens the bot's install page. The link needs Default Install Settings on the test app (Installation page). Each logs `endpoints: interaction handled`.
 3. `SELECT command_name, usage_month, usage_count FROM command_track;` shows `help` and `invite`.
 4. The solve commands need solves in the dev database, which only the timer (phase 5) creates, and a refused command creates no user row (the refusal rolls back `EnsureUser`). The vault note `Testing/Solve Commands Live Check.md` has the seed (`Testing/Solve Commands SQL/seed-solves.sql`, run with `-v me=<Discord ID>` into `postgres18`'s `cubecrafter`), a 15-step script with every expected reply, and the queries that check the database afterwards. Rows inserted by SQL have no `user_stats` row, so `/personal_bests` says there are none until an adjust or a delete recomputes them. Run on 2026-12-12: every reply and the final database state matched.
@@ -295,15 +323,24 @@ Requires `config.yaml` with the **test bot's** `token` and `application_id`, and
    - After a restart, Start on an older timer answered "This timer is no longer active." (1.41 s: the restarted bot's first REST call).
    - `command_track` counted `stopwatch` and `scramble`.
 
+7. **`/reminder`** (step 5.3). After each round, read the log and `SELECT * FROM daily_reminders;`. With nothing set, `/reminder show` and `/reminder disable` give their two "no reminder" lines. `/reminder set` → Europe/London → `9:00`: "Invalid time"; then pick from the same menu again, and note whether choosing Europe/London a second time still opens the form. Europe/London → `09:00`: set, and the row is `09:00`, `Europe/London`, active, `last_sent_date` NULL. Other → `21:30` and `Mars/Olympus`: "Unknown IANA timezone". Other → `21:30` and `America/Argentina/Buenos_Aires` (two slashes, not listed): set, **the same `reminder_id`**. `/reminder show` (On), `/reminder disable` (now off), `/reminder show` (Off). The second account sets Asia/Tokyo `07:00`: a new user row and reminder. After a restart, the old menu still opens a form. `command_track` counts `reminder_set`, `reminder_show` and `reminder_disable`. **Run on 2026-12-16, everything as expected but one known limit**, 35 interactions over two runs with no warning or error:
+   - Show and disable with nothing set gave their two lines (the owner, then the second account). A bad time and an unknown zone (`Mars/Olympus`) were refused, each writing nothing.
+   - Listed zones saved (America/Chicago, Asia/Tokyo, America/Denver), and so did "Other" with `America/Argentina/Buenos_Aires`, updating the same `reminder_id` 1. Setting again after `/reminder disable` turned the reminder back on.
+   - Show On, disable, show Off. The second account got a new user row and its own reminder.
+   - After a restart, the second account chose from a menu the old process had sent, and its form saved (`13:00 America/Denver`).
+   - `command_track`: `reminder_set` 9, `reminder_show` 4, `reminder_disable` 3, matching the log; `count=11`.
+   - Replies in 127–758 ms; one refused "Other" form took 1.55 s, not in the zone lookup (under 1 ms, measured) but in the callback to Discord, which the log doesn't split.
+   - **Choosing the same zone again after a refusal sends nothing** (see "The reminder flow"): another zone first, then Europe/London, opened the form.
+   - Gaps in `reminder_id` (1, then 5) and `user_id` (2, then 25) are PostgreSQL's: `INSERT … ON CONFLICT DO UPDATE` takes the next identity value even when it updates. Neither ID is shown to users.
+
 The member list's paging past 1,000 members and the DM refusal can't be seen on a small test server: their unit tests are the evidence.
 
 DMs can't be checked live with `dev_guild_id`, because guild commands don't appear there. `discord/interaction_test.go` covers a DM interaction (`user` instead of `member.user`, guild 0). A live DM check would need global registration on the test app, and then the test server shows every command twice until the global set is overwritten with an empty list.
 
 ## Not built yet
 
-Step 5.1 built the router side of components, modals, type-6 deferral, follow-ups and subcommands; step 5.2 the timer (`timer.md`), the first component that is sent. Still to come in phase 5:
+Step 5.1 built the router side of components, modals, type-6 deferral, follow-ups and subcommands; step 5.2 the timer (`timer.md`), the first component that is sent; step 5.3 `/reminder` and its select → modal flow. Still to come in phase 5:
 
-- **`/reminder`** (5.3): the first command with `Subcommands`, and the select → modal flow.
-- **`/daily`** (5.4): the first `FollowUp`.
+- **`/daily`** (5.4): the first `FollowUp`, which carries `component.RemindMeButton()`.
 - **`/oll` and `/pll`** (5.5): components whose state lives in the `custom_id`.
 - **An ephemeral deferral** (a type 5 with `flags: 64`, a private "thinking…"). Nothing needs it.

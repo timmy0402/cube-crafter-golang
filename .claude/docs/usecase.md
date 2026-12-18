@@ -5,7 +5,7 @@
 Fixed choices:
 - One struct per use case, built with a constructor that takes the ports it needs, and one `Execute` method that returns a plain result (Build Plan 5).
 - Imports: the standard library, `app/domain` and `app/usecase` only. `usecase_test.go` enforces it.
-- A write runs in one transaction, and calls `EnsureUser` first.
+- A write runs in one transaction, and calls `EnsureUser` first. One exception, `DisableReminder` (see Writes).
 - A refusal is a sentinel error returned from inside the transaction, so nothing it wrote survives.
 - Personal bests are only ever written by `recomputeBests`, from the whole history.
 
@@ -23,6 +23,9 @@ Fixed choices:
 | `scramble.go` | `GetScramble` (`/scramble`) and `GetSessions` (`/sessions`). |
 | `leaderboard.go` | `Leaderboard` (`/leaderboard`), `LeaderboardResult`. |
 | `record_solve.go` | `RecordSolve` (the timer's Confirm), `RecordSolveInput`, `RecordSolveResult`, `NewBests`, `newBests`, `faster`. |
+| `set_reminder.go` | `SetReminder` (the reminder forms), `SetReminderInput`. |
+| `show_reminder.go` | `ShowReminder` (`/reminder show`). |
+| `disable_reminder.go` | `DisableReminder` (`/reminder disable`). |
 
 ## The use cases
 
@@ -35,10 +38,12 @@ Fixed choices:
 | `GetScramble` | `ScrambleSource` | — | `(ctx, p) (Scramble, error)`. Passes `One` through. |
 | `GetSessions` | `ScrambleSource` | — | `(ctx, p, n) ([]string, error)`. `p.CheckSessions(n)` first, so a refused count never reaches the Scrambler, then `Many`. The handler checks the cap too, before it defers, so its refusal stays ephemeral (scrambler.md). |
 | `Leaderboard` | `MemberSource`, `ChallengeRepo`, `Clock` | — | `(ctx, guildID) (LeaderboardResult, error)`. Today is `challenge.DateFor(clock.Now())`, read **before** the member list, so a fetch that runs past midnight UTC still shows the day the command was used. Then `GuildMembers`, then `Leaderboard(day, MemberIDs)`, then `challenge.Rank`. A member-source error returns before any query. No `UserRepo`: the query joins `users` itself. The `MemberSource` is the discord adapter's `MemberCache` (router.md, "Server members"). |
-
 | `RecordSolve` | `TxManager` | Yes | `(ctx, RecordSolveInput) (RecordSolveResult, error)`. `EnsureUser` → `InsertSolveTime` → `GetUserStat` (the bests before) → `recomputeBests` → for a daily, `InsertDailySolve(in.DailyDate)`. Returns the solve's ID, the new-best flags (faster than the stored best, or none stored; never for a DNF or a DNF average; equal is not new) and the current Ao5/Ao12 from the history `recomputeBests` read. `in.DailyDate` comes from the timer, the date of the scramble it was shown with; zero for a solve that isn't a daily one. `challenge.ErrAlreadyEntered` rolls everything back. See `timer.md`. |
+| `SetReminder` | `TxManager` | Yes | `(ctx, SetReminderInput) (reminder.Schedule, error)`. `reminder.ParseSchedule` **before** the transaction: a bad time or zone returns `reminder.ErrInvalidTime` or `ErrInvalidTimezone` with nothing opened or written, not even the user row. Then `EnsureUser` → `UpsertDailyReminder`, which turns the reminder on and clears the day it was last sent. Returns the schedule, trimmed, for the reply. |
+| `ShowReminder` | `UserRepo`, `ReminderRepo` | — | `(ctx, discordID) (reminder.Reminder, bool, error)`. `GetUser`, then `GetDailyReminder`. `ok` is false for no user row or no reminder; an off reminder is returned with `Active` false. |
+| `DisableReminder` | `UserRepo`, `ReminderRepo` | — | `(ctx, discordID) (found bool, error)`. `GetUser`, then `DisableDailyReminder`. `found` is false for no user row or no reminder; a reminder already off is found. |
 
-A read use case reports a user with no row as `Registered: false`, with no error. It never creates the row: only writes do.
+A read use case reports a user with no row as `Registered: false` (or `ok` false), with no error. It never creates the row: only writes do.
 
 ## Writes
 
@@ -48,6 +53,8 @@ A read use case reports a user with no row as `Registered: false`, with no error
 - **`recomputeBests` runs after the change, in the same transaction.** It is the only path that writes bests, so a write that changes a solve can't leave them stale. `RecordSolve` calls it too, and uses the history it returns for the current averages, so they come from the same read.
 - **A duplicate daily entry** (`challenge.ErrAlreadyEntered` from `InsertDailySolve`, which uses `ON CONFLICT DO NOTHING` so the transaction stays usable) is returned from inside `RecordSolve`'s transaction, so the solve saved before it is rolled back too.
 - **An unknown `AdjustOp`** is an error from inside the transaction, so nothing is written.
+- **`SetReminder` checks its input before the transaction**, since a bad time or zone needs nothing from the database. The domain's `ParseSchedule` is the one validator, for the forms and for rows read back.
+- **`DisableReminder` is the one write with no transaction and no `EnsureUser`** (Build Plan 5). It is a single `UPDATE`, and a user with no row has no reminder to turn off, so creating the row would be wrong. It reads the user with `GetUser` and stops there if there is none.
 
 ## Adding a use case
 
@@ -66,7 +73,7 @@ No database: every port is a fake (Build Plan 11: assert results and transaction
 
 | File | Covers |
 |---|---|
-| `mock_test.go` | `fakeStore`: users, solves, stats and daily entries in maps (`InsertSolveTime` dates a solve after every earlier one, as `now()` does; `InsertDailySolve` refuses a second entry for a day with `ErrAlreadyEntered`); the history sorted newest first as the adapter sorts it; every call recorded in order. It embeds a nil `Store`, so a method the fake doesn't implement panics instead of passing silently. `fakeTx`: counts transactions, and puts the maps back when `fn` fails, as a rollback does. Helpers `secs`, `start`, `addUser`, `addSolve`, `show`. `fakeMemberSource`, and `fakeChallenges` (only `Leaderboard`; it embeds a nil `ChallengeRepo`). |
+| `mock_test.go` | `fakeStore`: users, solves, stats, daily entries and reminders in maps (`InsertSolveTime` dates a solve after every earlier one, as `now()` does; `InsertDailySolve` refuses a second entry for a day with `ErrAlreadyEntered`; `UpsertDailyReminder` keeps a reminder's ID, turns it on and clears its last-sent day, as the adapter does; `reminderErr` makes every reminder method fail); the history sorted newest first as the adapter sorts it; every call recorded in order. It embeds a nil `Store`, so a method the fake doesn't implement panics instead of passing silently. `fakeTx`: counts transactions, and puts the maps back when `fn` fails, as a rollback does. Helpers `secs`, `start`, `addUser`, `addSolve`, `show`, `schedule`. `fakeMemberSource`, and `fakeChallenges` (only `Leaderboard`; it embeds a nil `ChallengeRepo`). |
 | `solve_history_test.go` | No user row; 0, 4, 5, 12 and 16 solves: at most 15 shown, newest first, averages appear at 5 and 12 and come from the latest solves; another puzzle's solves never shown; a DNF average. |
 | `personal_bests_test.go` | No user row; no stats row (every best nil); the stored bests returned as they are, with no recompute. |
 | `delete_solve_test.go` | Deleting the best single lowers it to the next one, in one transaction, `EnsureUser` first, the name refreshed; deleting the last solve stores all-nil bests; not found and someone else's solve: nothing written, the new user row rolled back. |
@@ -74,4 +81,7 @@ No database: every port is a fake (Build Plan 11: assert results and transaction
 | `scramble_test.go` | Both use cases pass the source's answer and errors through (`fakeScrambleSource`); `GetSessions` refuses over the cap, zero and a puzzle it doesn't offer without calling the source. |
 | `leaderboard_test.go` | Standings ranked (a `+2` counts, DNFs last); the server's name and member IDs passed through; the day is the UTC date (20:00 at UTC-8 queries the next day); no entries; a member-source failure makes no query; a query failure. |
 | `record_solve_test.go` | New-best flags in 11 cases (the first solve, faster, slower, equal, a new Ao5 without a new single, the first Ao5 and Ao12, a +2 with its 2 s, a DNF, a DNF average), the current averages, the solve stored with its raw time and penalty apart and newest, the stored bests equal to `BestsFrom` over the whole history, one transaction with `EnsureUser` first; a new user's row; a daily entry for the timer's date; a duplicate daily: `ErrAlreadyEntered`, the solve and bests rolled back; another day's entry doesn't block. Helpers `timed`, `done`, `plus2`, `dnf`, `storeWithHistory`. |
+| `set_reminder_test.go` | A new user's reminder stored on, in one transaction with `EnsureUser` first, the schedule trimmed; a bad time and a bad zone: their own error, no transaction, no call, no user row; a failed save rolls back the new user row. |
+| `show_reminder_test.go` | No user row (only `GetUser` called), no reminder, on, off; never writes. |
+| `disable_reminder_test.go` | No user row (`DisableDailyReminder` never called, no row created), no reminder, found: turned off with its time and zone kept. |
 | `usecase_test.go` | The import guard. |
