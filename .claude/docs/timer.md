@@ -70,7 +70,7 @@ One transaction: `EnsureUser` → `InsertSolveTime` → `GetUserStat` (the bests
 
 - **New-best flags** (Python's rule): the solve's effective time beats the stored single, or there was none; the current Ao5/Ao12 beats the stored one, or there was none. A DNF sets no single and a DNF average no average best. Equal is not new. The flags only choose the lines shown: the bests written always come from the full history.
 - **Current Ao5/Ao12** are `AverageOf` over the history `recomputeBests` read, newest first, so the solve just saved is in them.
-- **The daily date comes from the timer** (`Timer.DailyDate`, set by `/daily` in step 5.4), not from the clock at Confirm: a daily started at 23:58 UTC and confirmed at 00:02 counts for the scramble it solved.
+- **The daily date comes from the timer** (`Timer.DailyDate`, set by `/daily` to the date of the challenge it showed; see `router.md`, "The daily challenge"), not from the clock at Confirm: a daily started at 23:58 UTC and confirmed at 00:02 counts for the scramble it solved.
 
 ## Commands
 
@@ -95,4 +95,4 @@ One transaction: `EnsureUser` → `InsertSolveTime` → `GetUserStat` (the bests
 
 ## Live check
 
-Run on the test bot on 2026-12-13, all as expected (the steps and numbers are in `router.md`, "Live check", item 6): the full path, new bests, Delete, Cancel, Stop before Start, a second account refused, two timeouts at exactly 6:00 through the right token, a double Confirm writing one row, a click after a restart, and `/scramble`'s buttons. It also confirmed the two edit rules Discord's docs don't state, which the timer relies on: an edit leaving out `embeds` keeps them (the timeout edit), and `"components": []` removes the buttons (Confirm, Delete). A daily timer comes with `/daily` (step 5.4).
+Run on the test bot on 2026-12-13, all as expected (the steps and numbers are in `router.md`, "Live check", item 6): the full path, new bests, Delete, Cancel, Stop before Start, a second account refused, two timeouts at exactly 6:00 through the right token, a double Confirm writing one row, a click after a restart, and `/scramble`'s buttons. It also confirmed the two edit rules Discord's docs don't state, which the timer relies on: an edit leaving out `embeds` keeps them (the timeout edit), and `"components": []` removes the buttons (Confirm, Delete). A daily timer was run on 2026-12-17 with `/daily` (`router.md`, "Live check", item 8): private, no Delete, its entry written for the challenge's date, and a second daily timer's Confirm writing nothing ("Solve Not Saved"). Its Confirms edited the private message through `@original`, the request the timeout sends.

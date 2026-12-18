@@ -50,14 +50,15 @@ type Deps struct {
 	GetScramble   GetScramble
 	GetSessions   GetSessions
 	Leaderboard   Leaderboard
+	StartDaily    StartDaily
 	// ShowReminder and DisableReminder answer /reminder show and disable;
 	// setting a reminder goes on in the component routes.
 	ShowReminder    ShowReminder
 	DisableReminder DisableReminder
 	// ScrambleImage turns a scramble's picture, a base64 PNG from the
-	// Scrambler, into the PNG /scramble sends.
+	// Scrambler, into the PNG /scramble and /daily send.
 	ScrambleImage ImagePreparer
-	// Timers holds the timers /stopwatch and /scramble show.
+	// Timers holds the timers /stopwatch, /scramble and /daily show.
 	Timers *session.Store
 }
 
@@ -89,6 +90,9 @@ type (
 	Leaderboard interface {
 		Execute(ctx context.Context, guildID int64) (usecase.LeaderboardResult, error)
 	}
+	StartDaily interface {
+		Execute(ctx context.Context, discordID int64) (usecase.StartDailyResult, error)
+	}
 	ShowReminder interface {
 		Execute(ctx context.Context, discordID int64) (r reminder.Reminder, ok bool, err error)
 	}
@@ -111,6 +115,7 @@ func All(deps Deps) []Command {
 		leaderboard(deps.Leaderboard),
 		stopwatch(deps.Timers),
 		dailyReminder(deps.ShowReminder, deps.DisableReminder),
+		daily(deps.StartDaily, deps.ScrambleImage, deps.Timers),
 	}
 }
 

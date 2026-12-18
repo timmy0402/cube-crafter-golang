@@ -190,6 +190,17 @@ func (f *fakeLeaderboard) Execute(_ context.Context, guildID int64) (usecase.Lea
 	return f.res, f.err
 }
 
+type fakeStartDaily struct {
+	res   usecase.StartDailyResult
+	err   error
+	gotID int64
+}
+
+func (f *fakeStartDaily) Execute(_ context.Context, discordID int64) (usecase.StartDailyResult, error) {
+	f.gotID = discordID
+	return f.res, f.err
+}
+
 type fakeShowReminder struct {
 	r     reminder.Reminder
 	ok    bool

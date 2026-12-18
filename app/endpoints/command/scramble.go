@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"cubecrafter/app/adapter/discord"
+	"cubecrafter/app/domain/civil"
 	"cubecrafter/app/endpoints"
 	"cubecrafter/app/endpoints/component"
 	"cubecrafter/app/endpoints/embed"
@@ -46,7 +47,7 @@ func scramble(uc GetScramble, prepareImage ImagePreparer, timers *session.Store)
 			if err != nil {
 				return nil, err
 			}
-			t := newTimer(timers, in, p)
+			t := newTimer(timers, in, p, civil.Date{})
 			return &discord.InteractionCallbackRequest{
 				Type: discord.CallbackChannelMessage,
 				Data: &discord.MessageRequest{

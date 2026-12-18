@@ -109,6 +109,7 @@ func run(logger *slog.Logger) error {
 		GetScramble:     usecase.NewGetScramble(scrambles),
 		GetSessions:     usecase.NewGetSessions(scrambles),
 		Leaderboard:     usecase.NewLeaderboard(members, db, usecase.ClockFunc(time.Now)),
+		StartDaily:      usecase.NewStartDaily(db, db, db, usecase.ClockFunc(time.Now)),
 		ShowReminder:    usecase.NewShowReminder(db, db),
 		DisableReminder: usecase.NewDisableReminder(db, db),
 		ScrambleImage:   imaging.Prepare,

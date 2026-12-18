@@ -44,16 +44,17 @@ type dailyKey struct {
 	date   civil.Date
 }
 
-// fakeStore is an in-memory Store. It implements only the methods the solve
-// and reminder use cases call: the embedded Store is nil, so any other method
-// panics.
+// fakeStore is an in-memory Store. It implements only the methods the solve,
+// daily and reminder use cases call: the embedded Store is nil, so any other
+// method panics.
 type fakeStore struct {
 	Store
 
 	users     map[int64]user.User // by Discord ID
 	solves    map[int64]storedSolve
 	stats     map[statKey]solve.PersonalBests
-	daily     map[dailyKey]solve.Attempt  // daily challenge entries
+	daily     map[dailyKey]solve.Attempt // daily challenge entries
+	dailies   map[civil.Date]challenge.Daily
 	reminders map[int64]reminder.Reminder // by user ID
 	nextID    int64                       // the next user_id, time_id or reminder_id handed out
 	calls     []string                    // every method called, in order; kept on a rollback
@@ -69,6 +70,7 @@ func newFakeStore() *fakeStore {
 		solves:    make(map[int64]storedSolve),
 		stats:     make(map[statKey]solve.PersonalBests),
 		daily:     make(map[dailyKey]solve.Attempt),
+		dailies:   make(map[civil.Date]challenge.Daily),
 		reminders: make(map[int64]reminder.Reminder),
 		nextID:    1,
 	}
@@ -185,6 +187,21 @@ func (s *fakeStore) InsertDailySolve(_ context.Context, userID int64, d civil.Da
 	}
 	s.daily[k] = a
 	return nil
+}
+
+func (s *fakeStore) GetDailySolve(_ context.Context, userID int64, d civil.Date) (challenge.Entry, bool, error) {
+	s.calls = append(s.calls, "GetDailySolve")
+	a, ok := s.daily[dailyKey{userID, d}]
+	if !ok {
+		return challenge.Entry{}, false, nil
+	}
+	return challenge.Entry{UserID: userID, Date: d, Attempt: a}, true, nil
+}
+
+func (s *fakeStore) GetDailyScramble(_ context.Context, d civil.Date) (challenge.Daily, bool, error) {
+	s.calls = append(s.calls, "GetDailyScramble")
+	c, ok := s.dailies[d]
+	return c, ok, nil
 }
 
 // UpsertDailyReminder stores the reminder as the adapter does: turned on and

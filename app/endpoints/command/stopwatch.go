@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"cubecrafter/app/adapter/discord"
+	"cubecrafter/app/domain/civil"
 	"cubecrafter/app/domain/puzzle"
 	"cubecrafter/app/endpoints/component"
 	"cubecrafter/app/endpoints/embed"
@@ -27,7 +28,7 @@ func stopwatch(timers *session.Store) Command {
 			if err != nil {
 				return nil, err
 			}
-			t := newTimer(timers, in, p)
+			t := newTimer(timers, in, p, civil.Date{})
 			return &discord.InteractionCallbackRequest{
 				Type: discord.CallbackChannelMessage,
 				Data: &discord.MessageRequest{Content: embed.StopwatchPrompt, Components: component.TimerButtons(t)},
@@ -37,13 +38,15 @@ func stopwatch(timers *session.Store) Command {
 }
 
 // newTimer adds a timer for a solve of p to timers, owned by the user of the
-// command in, whose reply will show it.
-func newTimer(timers *session.Store, in *discord.Interaction, p puzzle.Puzzle) session.Timer {
+// command in, whose reply will show it. dailyDate is the date of the daily
+// challenge the timer is for, or zero for a timer that isn't a daily one.
+func newTimer(timers *session.Store, in *discord.Interaction, p puzzle.Puzzle, dailyDate civil.Date) session.Timer {
 	return timers.New(session.Timer{
-		OwnerID:  in.User.ID,
-		Username: in.User.Username,
-		Puzzle:   p,
-		AppID:    in.ApplicationID,
-		Token:    in.Token,
+		OwnerID:   in.User.ID,
+		Username:  in.User.Username,
+		Puzzle:    p,
+		DailyDate: dailyDate,
+		AppID:     in.ApplicationID,
+		Token:     in.Token,
 	})
 }
