@@ -11,7 +11,7 @@ The build spec is the **Cube Crafter Build Plan**: https://claude.ai/artifact/J1
 - **No Discord library.** The bot runs its own gateway client (websocket, `github.com/coder/websocket`) for events and interactions, and its own REST client on `net/http`. Do not add disgo or discordgo.
 - **PostgreSQL** via `pgx/v5` + `pgxpool`, migrations with `golang-migrate` (pgx/v5 driver) in `migrations/`. No SQL Server driver anywhere except the one-shot `cmd/migratedata` (Azure SQL → PostgreSQL copy at cutover).
 
-Go 1.27.3, module `cubecrafter`. Prefer the standard library.
+Go 1.27.5, module `cubecrafter`. Prefer the standard library.
 
 ## Code Review Standards
 
