@@ -60,8 +60,11 @@ type MessageRequest struct {
 	Components []ComponentRequest `json:"components,omitzero"`
 	Flags      MessageFlags       `json:"flags,omitzero"`
 	// Attachments lists the files uploaded with the message. The client fills
-	// it from Files; set Files instead.
-	Attachments []AttachmentRequest `json:"attachments,omitempty"`
+	// it from Files; set Files instead. On an edit, a message keeps only the
+	// files this list names, so the one reason to set it is an empty, non-nil
+	// slice, which removes every file; nil, with no Files, leaves them as they
+	// are.
+	Attachments []AttachmentRequest `json:"attachments,omitzero"`
 	// Files are uploaded with the message, as parts of a multipart body rather
 	// than in the JSON. An embed shows one with the URL "attachment://" + Name.
 	Files []File `json:"-"`

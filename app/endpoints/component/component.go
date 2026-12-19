@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"cubecrafter/app/adapter/discord"
+	"cubecrafter/app/catalog"
 	"cubecrafter/app/domain/reminder"
 	"cubecrafter/app/endpoints"
 	"cubecrafter/app/endpoints/session"
@@ -26,6 +27,9 @@ type Deps struct {
 	Timers      *session.Store
 	RecordSolve RecordSolve
 	SetReminder SetReminder
+	// Algorithms are the pictures /oll and /pll show; the zero Images shows
+	// text only.
+	Algorithms catalog.Images
 }
 
 // RecordSolve saves a timer's solve. *usecase.RecordSolve satisfies it.
@@ -49,6 +53,7 @@ func All(deps Deps) []Route {
 	return slices.Concat(
 		timerRoutes(deps.Timers, deps.RecordSolve),
 		reminderRoutes(deps.SetReminder),
+		algorithmRoutes(deps.Algorithms),
 	)
 }
 

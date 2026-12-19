@@ -69,3 +69,36 @@ func TestMessageRequestComponentsNilOrEmpty(t *testing.T) {
 		})
 	}
 }
+
+// Attachments follow the same rule: on an edit, nil keeps the message's files,
+// and an empty slice removes them.
+func TestMessageRequestAttachmentsNilOrEmpty(t *testing.T) {
+	tests := []struct {
+		name        string
+		attachments []AttachmentRequest
+		want        string
+	}{
+		{"nil leaves them", nil, `{"content":"x"}`},
+		{"empty removes them", []AttachmentRequest{}, `{"content":"x","attachments":[]}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := json.Marshal(MessageRequest{Content: "x", Attachments: tt.attachments})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("JSON = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// A message with files lists them in attachments, even when the caller set an
+// empty list to remove the old ones: the new files replace them.
+func TestWithAttachmentsReplacesEmptyList(t *testing.T) {
+	m := withAttachments(MessageRequest{Attachments: []AttachmentRequest{}, Files: []File{{Name: "1.png"}}})
+	if len(m.Attachments) != 1 || m.Attachments[0] != (AttachmentRequest{ID: 0, Filename: "1.png"}) {
+		t.Errorf("attachments = %+v, want only the new file", m.Attachments)
+	}
+}

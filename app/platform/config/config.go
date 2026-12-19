@@ -17,6 +17,7 @@ type Config struct {
 	Discord  DiscordConfig  `yaml:"discord"`
 	Postgres PostgresConfig `yaml:"postgres"`
 	AzureSQL AzureSQLConfig `yaml:"azure_sql"`
+	S3       S3Config       `yaml:"s3"`
 	Topgg    TopggConfig    `yaml:"topgg"`
 	Botlist  BotlistConfig  `yaml:"botlist"`
 }
@@ -135,6 +136,40 @@ func (c *Config) validateDatabaseConfig() error {
 		}
 	}
 	return nil
+}
+
+// S3Config is the bucket the /oll and /pll pictures are read from, at
+// startup. An empty section turns the pictures off, and the commands show
+// text only.
+type S3Config struct {
+	Region          string `yaml:"region"`
+	Bucket          string `yaml:"bucket"`
+	AccessKeyID     string `yaml:"access_key_id"`
+	SecretAccessKey string `yaml:"secret_access_key"`
+	// Endpoint is the base URL of S3-compatible storage. Empty means AWS S3.
+	Endpoint string `yaml:"endpoint"`
+}
+
+// Enabled reports whether the section is filled in. It fails when the section
+// is only partly filled in, naming the first missing key: such a typo would
+// otherwise turn the pictures off without a word. Only the bot calls it, so
+// cmd/migrate runs whatever the section holds.
+func (c S3Config) Enabled() (bool, error) {
+	if c == (S3Config{}) {
+		return false, nil
+	}
+	required := []struct{ name, value string }{
+		{"s3.region", c.Region},
+		{"s3.bucket", c.Bucket},
+		{"s3.access_key_id", c.AccessKeyID},
+		{"s3.secret_access_key", c.SecretAccessKey},
+	}
+	for _, f := range required {
+		if f.value == "" {
+			return false, fmt.Errorf("config: %s is required when the s3 section is set", f.name)
+		}
+	}
+	return true, nil
 }
 
 type TopggConfig struct {

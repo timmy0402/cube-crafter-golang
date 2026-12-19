@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"cubecrafter/app/adapter/discord"
+	"cubecrafter/app/catalog"
 	"cubecrafter/app/domain/puzzle"
 	"cubecrafter/app/domain/reminder"
 	"cubecrafter/app/endpoints"
@@ -60,6 +61,9 @@ type Deps struct {
 	ScrambleImage ImagePreparer
 	// Timers holds the timers /stopwatch, /scramble and /daily show.
 	Timers *session.Store
+	// Algorithms are the pictures /oll and /pll show; the zero Images shows
+	// text only.
+	Algorithms catalog.Images
 }
 
 // ImagePreparer turns a scramble's picture, a base64 PNG, into the PNG the bot
@@ -116,6 +120,8 @@ func All(deps Deps) []Command {
 		stopwatch(deps.Timers),
 		dailyReminder(deps.ShowReminder, deps.DisableReminder),
 		daily(deps.StartDaily, deps.ScrambleImage, deps.Timers),
+		oll(deps.Algorithms),
+		pll(deps.Algorithms),
 	}
 }
 

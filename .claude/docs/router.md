@@ -17,12 +17,12 @@ References:
 | `app/endpoints/router.go` | `Router` (`Command`, `Component`, `Use`, `HandleEvent`), `Handler`, `Middleware`, `Responder`, `Defer` (and its `deferral`), `FollowUp` (and `followups`), `PathValue`, `route` (finds the handler of one interaction), `isReply`, `routeKey`, and the error reply (ephemeral, unless the handler deferred). Package doc. |
 | `app/endpoints/pattern.go` | Component patterns: `componentRoute`, `patternPart`, `parsePattern`, `match`. |
 | `app/endpoints/middleware.go` | `CommandLogger` and `LogCommands`. |
-| `app/endpoints/command/command.go` | `Command` (definition, and `Handler` or `Subcommands`; `Routes` yields its router keys), `Deps` and the use-case interfaces it holds (`SolveHistory`, `PersonalBests`, `DeleteSolve`, `AdjustSolve`, `GetScramble`, `GetSessions`, `Leaderboard`, `StartDaily`, `ShowReminder`, `DisableReminder`) plus `ImagePreparer` and `Timers` (the `*session.Store`), `All` (every command), `Definitions`, and the replies `embedReply`, `textReply` (public) and `ephemeralReply`. Package doc. |
+| `app/endpoints/command/command.go` | `Command` (definition, and `Handler` or `Subcommands`; `Routes` yields its router keys), `Deps` and the use-case interfaces it holds (`SolveHistory`, `PersonalBests`, `DeleteSolve`, `AdjustSolve`, `GetScramble`, `GetSessions`, `Leaderboard`, `StartDaily`, `ShowReminder`, `DisableReminder`) plus `ImagePreparer`, `Timers` (the `*session.Store`) and `Algorithms` (the `catalog.Images` `/oll` and `/pll` show), `All` (every command), `Definitions`, and the replies `embedReply`, `textReply` (public) and `ephemeralReply`. Package doc. |
 | `app/endpoints/command/options.go` | `puzzleOption` / `puzzleOptionOf` / `puzzleFrom` / `puzzleNamed` (the `puzzle` option, or another name such as `/stopwatch`'s `arg`, optional and 3x3 when left out unless a command sets `Required`) and `timeIDOption` / `timeIDFrom` (the required integer `timeid`). |
-| `app/endpoints/command/help.go`, `invite.go`, `time.go`, `personal_bests.go`, `delete_time.go`, `adjust_time.go`, `scramble.go`, `sessions.go`, `leaderboard.go`, `stopwatch.go`, `reminder.go`, `daily.go` | One slash command each. `stopwatch.go` also has `newTimer`, which `/scramble` and `/daily` use for their timers (`/daily` with the challenge's date, the others with a zero date). `reminder.go` is `/reminder`, the first command with `Subcommands`; its function is `dailyReminder`, because `reminder` is the domain package `command.go` imports. |
-| `app/endpoints/component/` | Component routes: `component.go` (`Route`, `Deps`, `All`, the `RecordSolve`, `SetReminder` and `MessageEditor` interfaces, reply helpers), `timer.go` (the timer's buttons, routes and timeout edit; see `timer.md`), `reminder.go` (the reminder flow: `presetZones`, `TimezonePicker`, `RemindMeButton`, the menu, the two forms and their routes; see "The reminder flow"). |
+| `app/endpoints/command/help.go`, `invite.go`, `time.go`, `personal_bests.go`, `delete_time.go`, `adjust_time.go`, `scramble.go`, `sessions.go`, `leaderboard.go`, `stopwatch.go`, `reminder.go`, `daily.go`, `algorithm.go` | One slash command each, except `algorithm.go`, which holds `/oll` and `/pll` (`oll` and `pll`, both built by `algorithms` from a `catalog.Set`). `stopwatch.go` also has `newTimer`, which `/scramble` and `/daily` use for their timers (`/daily` with the challenge's date, the others with a zero date). `reminder.go` is `/reminder`, the first command with `Subcommands`; its function is `dailyReminder`, because `reminder` is the domain package `command.go` imports. |
+| `app/endpoints/component/` | Component routes: `component.go` (`Route`, `Deps`, `All`, the `RecordSolve`, `SetReminder` and `MessageEditor` interfaces, reply helpers), `timer.go` (the timer's buttons, routes and timeout edit; see `timer.md`), `reminder.go` (the reminder flow: `presetZones`, `TimezonePicker`, `RemindMeButton`, the menu, the two forms and their routes; see "The reminder flow"), `algorithm.go` (`AlgorithmView`, the group menu and the Back and Next routes, `algorithmUpdate`; see "The algorithm guides"). |
 | `app/endpoints/session/` | The timers kept in memory: `Store`, `Timer`, its states and refusals. See `timer.md`. |
-| `app/endpoints/embed/` | `embed.go` (colors), `help.go`, `invite.go`, `error.go` (`UnknownCommand`, `CommandFailed`, `UnknownComponent`), `solve.go` (the solve commands' embeds and messages, `Seconds`, `Mean`), `scramble.go` (`ScrambleFailed`, `TooManyScrambles`, the `/scramble` embed), `leaderboard.go` (`GuildOnly`, `NoDailySolvesToday`, the `/leaderboard` embed, which stops adding rows before a field passes Discord's 1,024 characters), `timer.go` (every timer string and embed), `reminder.go` (every `/reminder` reply: `PickTimezone`, `InvalidReminderTime`, `UnknownTimezone`, `ReminderSet`, `ReminderSettings`, the "no reminder" and failure lines), `daily.go` (`DailyNotGenerated`, `DailyReminderOffer`, `DailyAlreadyDone`). |
+| `app/endpoints/embed/` | `embed.go` (colors, `ColorYellow` for OLL), `algorithm.go` (`AlgorithmNotYours`, `AlgorithmGroupPlaceholder`, `NoAlgorithmSelected`, `AlgorithmPage`), `help.go`, `invite.go`, `error.go` (`UnknownCommand`, `CommandFailed`, `UnknownComponent`), `solve.go` (the solve commands' embeds and messages, `Seconds`, `Mean`), `scramble.go` (`ScrambleFailed`, `TooManyScrambles`, the `/scramble` embed), `leaderboard.go` (`GuildOnly`, `NoDailySolvesToday`, the `/leaderboard` embed, which stops adding rows before a field passes Discord's 1,024 characters), `timer.go` (every timer string and embed), `reminder.go` (every `/reminder` reply: `PickTimezone`, `InvalidReminderTime`, `UnknownTimezone`, `ReminderSet`, `ReminderSettings`, the "no reminder" and failure lines), `daily.go` (`DailyNotGenerated`, `DailyReminderOffer`, `DailyAlreadyDone`). |
 | `app/adapter/discord/interaction.go` | Received: the wire type `interactionCreateResponse`, whose `data` stays raw until the type is known, then `commandDataResponse` (commands, autocomplete) or `componentDataResponse` (components, modal submits) with `submittedComponentResponse`, and the bot types `Interaction`, `User`, `CommandData`, `CommandOption`, `ComponentData` (`CustomID`, `Type`, `Values`, `Inputs`). `DecodeInteraction`, `textInputs`. `CommandData.StringOption` and `IntOption`. `InteractionType` constants. |
 | `app/adapter/discord/message.go` | Sent: `InteractionCallbackRequest` (with `Modal`, and a `MarshalJSON` that sends it as `data`), `MessageRequest` (with `Components`, `Attachments` and `Files`), `AttachmentRequest`, `File`, `EmbedRequest`, `EmbedFieldRequest`, `EmbedImageRequest`, `EmbedFooterRequest`. `CallbackType` 4–7 and 9, and `MessageFlagEphemeral`. |
 | `app/adapter/discord/component.go` | Sent: `ComponentRequest` (the interface), `ActionRowRequest`, `ButtonRequest` (`ButtonStyle` 1–4), `EmojiRequest`, `StringSelectRequest`, `SelectOptionRequest`, `LabelRequest`, `TextInputRequest` (`TextInputStyle`), `ModalRequest`. `ComponentType` constants. Each component's `MarshalJSON` writes its `type`. |
@@ -30,12 +30,15 @@ References:
 | `app/adapter/discord/apiclient.go` | Raw calls: `CreateInteractionResponse`, `EditOriginalInteractionResponse`, `CreateFollowupMessage`, `BulkOverwriteGlobalCommands`, `BulkOverwriteGuildCommands`, `ListGuildMembers`, `GetGuild`. `newMessageRequest` (JSON, or multipart with files), `withAttachments`, `newJSONRequest`. |
 | `app/adapter/discord/service.go` | `RespondInteraction`, `EditOriginalResponse` and `SendFollowup` (together they implement `endpoints.Responder`), and `RegisterCommands`. For `/leaderboard`: `GuildMemberIDs` (pages the member list) and `GuildName`. `requestError` and `checkStatus(resp, route)`. |
 | `app/adapter/discord/member_cache.go` | `MemberCache` (`usecase.MemberSource`): each guild's name and member IDs, kept for 5 minutes. `GuildSource`, which `*Service` satisfies. See "Server members" below. |
-| `app/platform/config/config.go` | `DiscordConfig.AppID()` and `DevGuild()`. |
-| `cmd/main.go` | The wiring: registration, router, middleware, routes. |
+| `app/catalog/` | `catalog.go`: the OLL and PLL algorithms (`algorithms.json`, compiled in), `Set`, `Case`, `Group`, `groupCases`, `Groups`, `GroupBySlug`. `preload.go`: `Images`, `ObjectSource`, `ObjectKey`, `Preload` and its `Report`. Standard library only. See "The algorithm guides". |
+| `app/storage/` | `client.go`: `Client.GetObject`, one signed S3 GET, and `*Error`. `sigv4.go`: AWS Signature Version 4 on the standard library. Standard library only. |
+| `app/platform/config/config.go` | `DiscordConfig.AppID()` and `DevGuild()`; `S3Config.Enabled()`. |
+| `cmd/main.go` | The wiring: the picture preload (`algorithmImages`), registration, router, middleware, routes. |
 
 **Dependencies:**
 - `endpoints` imports `discord` for its types, `gateway` for `Event`, and `embed` for text.
-- `command` imports `endpoints`, `discord`, `embed`, `usecase` (for the input and result types), `domain/puzzle`, and `component` and `session` for the timer. `component` imports `endpoints`, `discord`, `embed`, `session`, `usecase` and the domain, never `command`. `session` imports only the domain. `embed` imports `discord` and the domain.
+- `command` imports `endpoints`, `discord`, `embed`, `usecase` (for the input and result types), `domain/puzzle`, and `component` and `session` for the timer. `component` imports `endpoints`, `discord`, `embed`, `session`, `usecase` and the domain, never `command`. `session` imports only the domain. `embed` imports `discord` and the domain. `command`, `component` and `embed` also import `catalog` for `/oll` and `/pll`.
+- `catalog` and `storage` import only the standard library, and neither imports the other: `catalog.Preload` reads through its own `ObjectSource` interface, which `*storage.Client` satisfies, and `cmd/main.go` joins them.
 - `discord` never imports `endpoints`.
 - The router reaches Discord and the database only through interfaces: `Responder` and `CommandLogger`. The handlers reach the use cases through the interfaces in `Deps`. `cmd/main.go` is the only place that chooses `*discord.Service`, `*postgres.Client` and the `*usecase.…` types for them.
 
@@ -44,6 +47,7 @@ References:
 ```go
 txm := db.TxManager()
 scrambles := scrambler.NewClient(&http.Client{Timeout: scrambler.Timeout})
+algorithms, err := algorithmImages(ctx, cfg.S3, logger) // catalog.Images; the zero value with no s3 section
 commands := command.All(command.Deps{
     AppID:         appID,
     SolveHistory:  usecase.NewSolveHistory(db, db),
@@ -59,6 +63,7 @@ commands := command.All(command.Deps{
     DisableReminder: usecase.NewDisableReminder(db, db),
     ScrambleImage:   imaging.Prepare,
     Timers:          timers, // session.NewStore(session.IdleTimeout, component.TimerExpired(discordService, logger))
+    Algorithms:      algorithms,
 })
 err := discordService.RegisterCommands(ctx, appID, devGuildID, command.Definitions(commands)) // 0 = global
 
@@ -73,8 +78,9 @@ for _, rt := range component.All(component.Deps{
     Timers:      timers,
     RecordSolve: usecase.NewRecordSolve(txm),
     SetReminder: usecase.NewSetReminder(txm),
+    Algorithms:  algorithms,
 }) {
-    router.Component(rt.Pattern, rt.Handler) // "timer/{id}/start", …, "reminder/time/{tz...}", …
+    router.Component(rt.Pattern, rt.Handler) // "timer/{id}/start", …, "reminder/time/{tz...}", …, "alg/{set}/{owner}", …
 }
 gateway.Options{ /* … */ Handler: router.HandleEvent }
 ```
@@ -149,7 +155,7 @@ A handler that may take longer than 3 s calls `endpoints.Defer(ctx)` before the 
 - **After a deferral, every reply is public**, the router's `CommandFailed` included. A handler's ephemeral reply after `Defer` is sent without the flag, with a Warn log.
 - **If the deferral itself fails**, `Defer` returns the error and the router sends nothing more: the token is most likely spent.
 - **Outside the router** (a handler's unit test) `Defer` does nothing and returns nil. `command/mock_test.go`'s `route` runs a command through a real router when a test needs the order of the calls.
-- **Files.** A reply's `MessageRequest.Files` are uploaded as `multipart/form-data`: `payload_json`, then `files[n]`. The client fills `attachments` (`id` = n, `filename`), and an embed shows a file with `attachment://<name>`. This works on the type-4 and type-7 callbacks, the edit and a follow-up. On an edit, `attachments` is the list of files to keep: Discord's webhook page says "Any provided files will be **appended** to the message. To remove or replace files you will have to supply the `attachments` field which specifies the files to retain", and "Starting with API v10, the `attachments` array must contain all attachments that should be present after edit, including **retained and new** attachments". So an edit with new files replaces the old ones (the client lists only the new), and an edit without files and without `attachments` keeps them.
+- **Files.** A reply's `MessageRequest.Files` are uploaded as `multipart/form-data`: `payload_json`, then `files[n]`. The client fills `attachments` (`id` = n, `filename`), and an embed shows a file with `attachment://<name>`. This works on the type-4 and type-7 callbacks, the edit and a follow-up. On an edit, `attachments` is the list of files to keep: Discord's webhook page says "Any provided files will be **appended** to the message. To remove or replace files you will have to supply the `attachments` field which specifies the files to retain", and "Starting with API v10, the `attachments` array must contain all attachments that should be present after edit, including **retained and new** attachments". So an edit with new files replaces the old ones (the client lists only the new, `withAttachments`, even over an empty list the caller set), and an edit without files and without `attachments` keeps them. To **remove** every file, an edit sends `"attachments": []`: set `MessageRequest.Attachments` to an empty, non-nil slice. The field is `omitzero`, as `Components` is, so nil sends nothing and leaves the files; with `omitempty` the empty list would be dropped too, and the old file would stay. `/oll` and `/pll` are the one user (`algorithmUpdate`, for a page with no picture); seen live on 2026-12-18.
 
 ### Route keys
 
@@ -218,6 +224,47 @@ Built in phase 5, step 5.4. `/daily` shows today's daily challenge: the UTC day'
 - **Compared with the Python bot** (`daily_commands.py:27–114`). Kept: every reply private, the content line, the title "Your 3x3 Scramble", azure, the file name `daily_rubiks_cube.png`, the offer's text and button, and the description "Start your daily scramble section" (its typo, like `/help`'s "daily section", is an open item). Changed: no deferral (above); "already did" shows the time as `/time` does, where Python printed the column and the status (`12.34 (Completed)`); "tommorrow" and "latter" fixed; the offer only to users who never set a reminder; Python's "Error getting your User profile" and "Error getting daily scramble" become the router's `CommandFailed`.
 - **What it gives up, as in Python:** an attempt counts only at Confirm. A user can Cancel before Stop, or leave a stopped daily to time out, then run `/daily` again for a new try. Closing that would mean storing the attempt at Stop.
 
+## The algorithm guides (`/oll`, `/pll`)
+
+Built in phase 5, step 5.5. `/oll` and `/pll` page through the OLL and PLL algorithms one case at a time, with a picture of each case. Everything they show is in memory, so they answer at once with a **public type 4 and never defer**. `command/algorithm.go` builds both commands from one function; `component/algorithm.go` has the view and its two routes.
+
+| Step | `custom_id` | Answer |
+|---|---|---|
+| `/oll` or `/pll` with no `arg` | — | The red embed "No algorithms selected" / "Please select a group from the menu.", the group menu, and Back and Next both disabled |
+| `/oll arg:<group>` | — (each choice's value is the group's slug) | Page 1 of that group |
+| A choice in the menu | `alg/{set}/{owner}` | Page 1 of the chosen group, as a type 7 |
+| Back or Next | `alg/{set}/{owner}/{group}/{page}/{back\|next}` | The page before or after, as a type 7 |
+
+- **A page** is the embed "OLL Algorithms: Cross", yellow (`0xfee75c`) for OLL and green for PLL, one field "OLL 21" holding the moves, the footer "Algorithm 1/7", and the case's picture uploaded as `21.png` and shown with `attachment://21.png`. Below it, the menu (placeholder "Choose a group...") on the first row, and grey Back and Next on the second, each disabled where it can't go.
+- **All the state is in the `custom_id`**: the set, the owner's user ID, the group's slug, and the page the button sits on. The routes keep nothing in memory, so a message keeps working after a restart and never expires. `TestAlgorithmCustomIDs` builds every page of every group with the largest possible user ID and checks each ID is at most 100 characters and that no two components of a message share one.
+- **Only the owner's clicks count.** Anyone else gets the ephemeral "This view is not for you.", and the message doesn't change. An ID that doesn't parse, or names a group that doesn't exist, gets `UnknownComponent`.
+- **A click from a page the message has already left** (a fast second Next on the page before the last) asks for a page out of range, and gets a bare type 6 that changes nothing.
+- **The picture on a page change.** A type 7 carrying the new picture replaces the old one (the client lists only the new file in `attachments`). A page with no picture sends `"attachments": []` (`algorithmUpdate`), or the previous page's picture would stay under the new text (see Deferral, "Files").
+- **The groups**: 15 for OLL and 3 for PLL, sorted by name as Python's menu was, holding 57 + 21 = 78 cases (`groupCases` in `catalog.go`; the moves in `algorithms.json`, compiled in with `//go:embed`). OLL's **Square Shape** (5, 6) and **Knight Move Shape** (13–16) are additions (Build Plan 12.10): Python's 13 groups left those six cases unreachable. `TestEveryCaseInOneGroup` checks that each case is in exactly one group, with `algorithms.json`'s moves.
+- **`arg`'s choices** are the groups. Discord sends only registered choices, so an unknown slug can only come from an older registration, and it is an error (the router's ephemeral `CommandFailed`).
+- `/oll` and `/pll` are logged as `oll` and `pll`; the menu and the buttons aren't logged, as components never are.
+
+### The picture preload
+
+At boot, before the commands are registered, `algorithmImages` in `cmd/main.go` reads every picture through `catalog.Preload`: 8 at a time (`preloadConcurrency`), with 15 s for all of them together (`PreloadTimeout`). The keys are `oll/{id}.png` and `pll/{id}.png`, the names the Python bot's Blob container used. After that the pictures are only read (`catalog.Images`), and no interaction touches S3. **A picture is never a reason not to start:**
+
+| `s3:` section in `config.yaml` | Result | Log |
+|---|---|---|
+| Every key empty | Text only | Info `algorithm pictures off: no s3 section` |
+| Only partly filled in | **The bot doesn't start**: a typo would otherwise turn the pictures off without a word (`S3Config.Enabled`) | `config: s3.<key> is required when the s3 section is set` |
+| Filled in, and S3 fails some or all | Text only for each picture that failed | Warn `algorithm pictures loaded loaded=… missing=[…] err=…`, with every missing key and the first error |
+| Filled in, and all load | Pictures | Info `algorithm pictures loaded loaded=78 missing=[] took=…` |
+
+- **The client** (`app/storage`) is one GET signed with AWS Signature Version 4 on the standard library: the AWS SDK would add about 15 modules for one signed request. `TestSignGetVanilla` checks the signing against the `get-vanilla` case of AWS's own SigV4 test suite. An empty `endpoint` means AWS, addressed as `https://{bucket}.s3.{region}.amazonaws.com/{key}`; with one set, path-style `{endpoint}/{bucket}/{key}` for S3-compatible storage. An object over 5 MiB is refused. An error names the key, the status and S3's `<Code>`, never the secret or the signature. S3's `<Message>` isn't kept.
+- **The key needs only `s3:GetObject`, granted on the objects.** The policy's resource must be `arn:aws:s3:::<bucket>/*`. A policy naming only the bucket, `arn:aws:s3:::<bucket>`, matches no object, so every GET is `403 AccessDenied`: the first start on 2026-12-18 hit exactly this. Without `s3:ListBucket`, S3 also answers 403, not 404, for an object that doesn't exist, so a 403 means either "not allowed" or "not there"; granting `ListBucket` on the bucket's ARN would turn a missing file into `404 NoSuchKey`. A signing problem looks different: `SignatureDoesNotMatch` (the secret), `InvalidAccessKeyId` (the key), or a redirect or `AuthorizationHeaderMalformed` (the region).
+- **Measured on 2026-12-18:** 78 pictures in 1.33–1.42 s from the dev machine; with no `s3:` section, startup skips it entirely.
+
+**Compared with the Python bot** (`cogs/algorithm_commands.py`, `views/algorithms.py`):
+- **Kept:** the embed's title, colours, field and footer; "No algorithms selected"; the placeholder "Choose a group..."; "This view is not for you."; grey Back and Next; `attachments=[]` for a page with no picture; the groups sorted by name.
+- **Changed:** Python deferred publicly and sent the view as a follow-up, and downloaded a group's pictures from Azure Blob when the group was opened (its menu deferred "to allow time for image downloading"). Here every picture is in memory from boot, so nothing defers. Python's view stopped answering after 180 s idle, and later clicks showed "This interaction failed"; here the state is in the `custom_id`. Two OLL groups added. `/oll`'s `arg` now has the description `/pll`'s had ("Optional: Jump to a specific group"); Python's `/oll` gave none. Python's "Unknown OLL group: …" reply is gone (above).
+
+**What it gives up:** a picture changed in S3 shows only after a restart, and a preload that failed isn't retried, so the bot stays text-only until it restarts. The 78 pictures stay in memory for the life of the process.
+
 ## Server members (`/leaderboard`)
 
 There is no membership table. `/leaderboard` asks Discord for the server's members when it runs, and the `Leaderboard` query matches their IDs against `users.discord_id` as one array parameter.
@@ -273,7 +320,7 @@ On every start, before the gateway connects, `cmd/main.go` sends a **bulk overwr
 
 ## Logs
 
-At Info: `commands registered` once at boot (`scope=guild guild=… count=…` or `scope=global count=…`), then `endpoints: interaction handled` for every interaction, with `command` (or `component`, the `custom_id`), `user`, `guild`, `interaction`, `took` and `deferred`.
+At Info: the picture preload's line just before it (`algorithm pictures loaded …`, at Warn when a picture failed, or `algorithm pictures off: no s3 section`; see "The picture preload"), `commands registered` once at boot (`scope=guild guild=… count=…` or `scope=global count=…`), then `endpoints: interaction handled` for every interaction, with `command` (or `component`, the `custom_id`), `user`, `guild`, `interaction`, `took` and `deferred`.
 
 At Warn and Error:
 
@@ -292,7 +339,7 @@ At Warn and Error:
 ## Testing
 
 ```sh
-go test ./app/endpoints/... ./app/adapter/discord/ ./app/platform/config/
+go test ./app/endpoints/... ./app/adapter/discord/ ./app/platform/config/ ./app/catalog/ ./app/storage/
 ```
 
 | File | Covers |
@@ -307,6 +354,10 @@ go test ./app/endpoints/... ./app/adapter/discord/ ./app/platform/config/
 | `component/timer_test.go`, `session/session_test.go` | The timer: see `timer.md`, "Testing". |
 | `component/reminder_test.go` | The menu: ephemeral, 25 options within Discord's lengths, values unique, "Other" last; every listed zone parses and its form ID fits in 100 characters; the button answers anyone with the menu; a listed zone opens `reminder/time/America/New_York` with one Label, "Other" `reminder/custom` with two; an unlisted value gets the router's `CommandFailed`; both forms' exact JSON (type 9, Labels of type 18 holding type-4 inputs); a submit of each form passes the user, time and zone to `SetReminder`, and each of the four replies, in Python's words. Helpers `choose`, `submit` (inputs inside Labels, as Discord sends them), `modal` and `fakeSetReminder` (parses as the use case does) in `component/mock_test.go`. |
 | `command/daily_test.go` | No options; through a real router: today's scramble as an ephemeral type 4 (the prompt, "Your 3x3 Scramble" with `attachment://daily_rubiks_cube.png`, the prepared picture) with a new timer for the challenge's date, then the ephemeral offer with `RemindMeButton()`; no follow-up when not offered; "already did" for a plain, a +2 and a DNF entry and "not generated", each in exact words, ephemeral, with no picture, timer or offer; a failed read and a failed picture give the ephemeral `CommandFailed` with no timer or offer. `timersLeft` counts the timers a call leaves by letting them time out in `synctest`'s fake time (the store has no count). |
+| `command/algorithm_test.go` | Both definitions: `arg` optional, its choices every group by name with the slug as value. No `arg`: the "No algorithms selected" prompt with the menu and the buttons. A group (PLL Edges Only): page 1, H, with `H.png` and the user's ID in the buttons. With no pictures, OLL 21 as text with no file. An unknown slug gets the private error. |
+| `component/algorithm_test.go` | The menu opens page 1 of a group as a type 7, and lists all 15 OLL groups; Back and Next move one page, with the buttons disabled at the ends; a click from a page already left is a bare type 6; someone else's click gets the ephemeral "This view is not for you." and changes nothing; malformed IDs and unknown groups get `UnknownComponent`; a page with no picture sends an empty `attachments`, and one with a picture leaves `attachments` to the client; text only with no images; the view with no group; every custom ID within 100 characters and unique in its message. |
+| `catalog/catalog_test.go`, `preload_test.go` | 57 OLL and 21 PLL cases; every case in exactly one group with `algorithms.json`'s moves; the groups and their case order; `load` refuses a group case with no moves; `ParseSet`. `Preload`: every key read and kept, a failed key left out and reported with the first error, at most 8 reads at once, the timeout, and the zero `Images`. |
+| `storage/client_test.go`, `sigv4_test.go` | `GetObject` against an `httptest` server: the signed path sent as signed, errors with the status and S3's code (never the secret), an object over 5 MiB refused, the AWS URL from the bucket and region, `NewClient` refusing a missing field or a bad endpoint. The signature matches AWS's `get-vanilla` example; the time is signed in UTC; the empty-payload hash; path encoding. |
 | `command/reminder_test.go` | Three subcommands in Python's order, and their three route keys; `set` answers with `TimezonePicker()`; `show` (none, on, off, a failure with its error) and `disable` (none, turned off, a failure with its error) in Python's words, ephemeral, for the user who asked. |
 | `command/leaderboard_test.go` | After a deferral, the embed with the server's name and the times, for the interaction's guild; no entries is a public text in the edit; in a DM, an ephemeral `GuildOnly` **with no deferral** and no use case call; a use case error edits in the public `CommandFailed`. |
 | `command/command_test.go` | Every definition is valid for Discord (names, descriptions, and every option: name, description, required before optional, at most 25 choices), names are unique, each command has a handler or exactly one per subcommand option (`checkHandlers`), `Definitions` keeps order; `Routes` yields `name`, or `name sub` per subcommand in name order; the helpers `find` and `runEmbedCommand`. |
@@ -319,18 +370,18 @@ go test ./app/endpoints/... ./app/adapter/discord/ ./app/platform/config/
 | `embed/leaderboard_test.go` | The whole embed (title, blue, inline Name and Time, `+2` and DNF shown as in `/time`, order kept); the field limit: a row ending exactly at 1,024 characters is kept, the next is cut, and the description says "…and 2 more." |
 | `discord/interaction_test.go` | User from `member.user` in a server and from `user` in a DM; snowflakes; nested subcommand options with raw values; bad JSON, no ID, no token. `StringOption` / `IntOption`: found, left out, below a subcommand, and the wrong JSON type. Components: a button's `custom_id` and type, a select's values, and both with a numeric `data.id` (Discord's own button example, `"id": 2`); a modal's inputs from Labels and from action rows; a command has no component data. |
 | `discord/component_test.go` | The JSON of each component, with its `type` written by the component: a button, a disabled button with an emoji, an action row, a select, a Label holding a text input. |
-| `discord/message_test.go` | A callback's JSON: a message, a bare type 6, a modal sent as `data`. `Components`: nil is left out, empty is sent as `[]`. |
+| `discord/message_test.go` | A callback's JSON: a message, a bare type 6, a modal sent as `data`. `Components` and `Attachments`: nil is left out, empty is sent as `[]`. `withAttachments` lists only the new files, even over an empty list. |
 | `discord/apiclient_test.go` | Method, path, `Content-Type` and JSON body of the callback, the edit, a follow-up and both overwrites; the callback body is sent again after a 429. With files: the multipart parts in order (`payload_json` with `attachments`, then `files[0]` with its name and `image/png`) on the edit and on the callback, the caller's message left unchanged, and the whole multipart body sent again after a 429. |
 | `discord/service_test.go` | 204 and 200 succeed; a 400 carries Discord's message; the token appears in neither an error status nor a connection error, nor in a failed edit's or follow-up's 404; guild 0 uses the global path; the edit is a PATCH of `@original`, a follow-up a POST to the interaction's webhook. `GuildMemberIDs` against a fake guild of 0, 3, 1,000 and 2,500 members: every ID in order, `limit=1000`, each `after` the highest ID of the page before, and one request more than the full pages; a member without `user` skipped; a full page that doesn't move is an error after one request; a 403 names `GET /guilds/{guild}/members`. `GuildName` decodes, and a 404 names `GET /guilds/{guild}`. |
 | `discord/member_cache_test.go` | Kept until exactly the TTL, then fetched again; guilds are separate; a failure isn't kept; 10 callers at once make one fetch (checked to fail with the per-guild lock removed); adding a guild removes expired and never-filled entries; a fetch in progress, first or refresh, keeps its entry when another guild is added, so the next caller doesn't fetch again (fails with the old sweep: 3 fetches); `Stop` cuts a fetch in flight short and refuses later ones without reaching the source (fails with a no-op `Stop`). |
 | `discord/mock_test.go` | Helpers only: `testClient` (points the real `apiURL` at an `httptest` server), `recordingServer` (records the last request), `memberServer` (pages a fake guild's members as Discord does, recording each query), `fakeGuildSource`. |
-| `config/config_test.go` | `AppID` and `DevGuild`: set, empty, not a number, negative. |
+| `config/config_test.go` | `AppID` and `DevGuild`: set, empty, not a number, negative. `S3Config.Enabled`: empty is off, full is on, and each missing key of a partly filled section is named. |
 
 ### Live check
 
 Requires `config.yaml` with the **test bot's** `token` and `application_id`, and `dev_guild_id` set to the test server.
 
-1. `go run ./cmd`: the logs show `postgres pool ready`, then `commands registered scope=guild guild=… count=12` (11 before `/daily`, 10 before `/reminder`, 9 before `/stopwatch`), then `gateway: all shards ready`.
+1. `go run ./cmd`: the logs show `postgres pool ready`, then `algorithm pictures …` (see "The picture preload"), `commands registered scope=guild guild=… count=14` (12 before `/oll` and `/pll`, 11 before `/daily`, 10 before `/reminder`, 9 before `/stopwatch`), then `gateway: all shards ready`.
 2. In the test server, `/help` shows a blue embed with 11 fields, and `/invite` shows a green embed whose link opens the bot's install page. The link needs Default Install Settings on the test app (Installation page). Each logs `endpoints: interaction handled`.
 3. `SELECT command_name, usage_month, usage_count FROM command_track;` shows `help` and `invite`.
 4. The solve commands need solves in the dev database, which only the timer (phase 5) creates, and a refused command creates no user row (the refusal rolls back `EnsureUser`). The vault note `Testing/Solve Commands Live Check.md` has the seed (`Testing/Solve Commands SQL/seed-solves.sql`, run with `-v me=<Discord ID>` into `postgres18`'s `cubecrafter`), a 15-step script with every expected reply, and the queries that check the database afterwards. Rows inserted by SQL have no `user_stats` row, so `/personal_bests` says there are none until an adjust or a delete recomputes them. Run on 2026-12-12: every reply and the final database state matched.
@@ -363,13 +414,21 @@ Requires `config.yaml` with the **test bot's** `token` and `application_id`, and
    - `/daily` 0.28–1.07 s with no deferral (the slowest the first one to prepare the picture); `command_track` counted `daily` 5 times, matching the log; the clicks and the form weren't counted.
    - Not seen live: a Confirm creating the user row (both accounts had one). `StartDaily`'s no-row path is unit-tested.
 
+9. **`/oll` and `/pll`** (step 5.5). Upload the 78 pictures as `oll/{id}.png` and `pll/{id}.png`, make a read-only key whose policy grants `s3:GetObject` on `arn:aws:s3:::<bucket>/*`, and fill in the `s3:` section. Start the bot and check the preload line. Then: `/oll` with no `arg` (the prompt), a group from the menu, `arg:` straight to a group (the two new ones, Square Shape and Knight Move Shape), Back disabled on page 1 and Next on the last, the picture changing with the page, `/pll` the same, a second account's click refused privately. Leave a message open with a picture, restart, and click it: it still pages. Then empty the `s3:` section, restart (`algorithm pictures off`), and click Next on a message that had a picture: the picture goes. **Run on 2026-12-18, everything as expected** over four starts, 36 interactions with no warning or error after the first start:
+   - **The first start loaded none**: `loaded=0`, all 78 missing, `storage: GET oll/29.png: 403 AccessDenied`. The key's policy named the bucket, `arn:aws:s3:::cubecrafterimages`, not its objects. The bot started anyway and ran text only. The owner changed the resource to `arn:aws:s3:::cubecrafterimages/*`, and the next start loaded **78 in 1.42 s** (1.33 s the time after).
+   - Square Shape opened from the menu and paged to 2 of 2; Knight Move Shape to 4 of 4; every page of PLL's Adjacent Corner Swap (12), and a Back. Pages answered in 270–1,150 ms. `arg:` opened a group straight away (confirmed by the owner: the log records `oll` either way).
+   - The second account's clicks on the owner's message, before and after a restart, answered in 212–340 ms, the time of a small ephemeral reply with no upload, against 310–1,150 ms for the owner's picture edits. The owner saw nothing wrong; the refusal's text is unit-tested.
+   - After a restart, old `/pll` and `/oll` messages paged with their pictures.
+   - Text only (no `s3:` section): pages showed with no picture, and Next on a message that had one removed it (confirmed by the owner): the live check of `"attachments": []`.
+   - `command_track`: `oll` 3 and `pll` 1, from none, matching the log.
+   - Not opened live: most OLL groups, PLL's other two. Every case's reachability and picture key are unit-tested.
+
 The member list's paging past 1,000 members and the DM refusal can't be seen on a small test server: their unit tests are the evidence.
 
 DMs can't be checked live with `dev_guild_id`, because guild commands don't appear there. `discord/interaction_test.go` covers a DM interaction (`user` instead of `member.user`, guild 0). A live DM check would need global registration on the test app, and then the test server shows every command twice until the global set is overwritten with an empty list.
 
 ## Not built yet
 
-Step 5.1 built the router side of components, modals, type-6 deferral, follow-ups and subcommands; step 5.2 the timer (`timer.md`), the first component that is sent; step 5.3 `/reminder` and its select → modal flow; step 5.4 `/daily`, the first `FollowUp`. Still to come in phase 5:
+Step 5.1 built the router side of components, modals, type-6 deferral, follow-ups and subcommands; step 5.2 the timer (`timer.md`), the first component that is sent; step 5.3 `/reminder` and its select → modal flow; step 5.4 `/daily`, the first `FollowUp`; step 5.5 `/oll` and `/pll`, with paging whose state lives in the `custom_id`, and the S3 preload. Every phase 5 command is built; all 14 are registered. Not built:
 
-- **`/oll` and `/pll`** (5.5): components whose state lives in the `custom_id`.
 - **An ephemeral deferral** (a type 5 with `flags: 64`, a private "thinking…"). Nothing needs it: `/daily`, the one private command that could have used it, is fast enough to answer without deferring.

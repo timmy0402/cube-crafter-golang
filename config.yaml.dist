@@ -22,6 +22,17 @@ azure_sql:
   # true only for a local SQL Server container, whose certificate is
   # self-signed; never for Azure. The connection is encrypted either way.
   trust_server_certificate: false
+# The bucket holding the /oll and /pll pictures, as oll/{id}.png and
+# pll/{id}.png. Leave every key empty to run without them: the commands then
+# show text only. Use a read-only key.
+s3:
+  region: ""
+  bucket: ""
+  access_key_id: ""
+  secret_access_key: ""
+  # Only for S3-compatible storage, such as "https://<account>.r2.cloudflarestorage.com".
+  # Empty means AWS S3.
+  endpoint: ""
 topgg:
   token: ""
 botlist:

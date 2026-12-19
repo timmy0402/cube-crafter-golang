@@ -10,4 +10,5 @@ const (
 	ColorAzure  = 0x0099ff
 	ColorOrange = 0xe67e22
 	ColorRed    = 0xe74c3c
+	ColorYellow = 0xfee75c
 )

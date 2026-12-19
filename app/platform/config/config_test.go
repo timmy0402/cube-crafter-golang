@@ -109,6 +109,43 @@ func TestValidateDatabaseConfig(t *testing.T) {
 	}
 }
 
+func TestS3Enabled(t *testing.T) {
+	full := S3Config{Region: "eu-west-2", Bucket: "pictures", AccessKeyID: "AKID", SecretAccessKey: "secret"}
+	if on, err := full.Enabled(); !on || err != nil {
+		t.Errorf("full section: Enabled() = %v, %v; want true, nil", on, err)
+	}
+	withEndpoint := full
+	withEndpoint.Endpoint = "https://storage.example.com"
+	if on, err := withEndpoint.Enabled(); !on || err != nil {
+		t.Errorf("full section with an endpoint: Enabled() = %v, %v; want true, nil", on, err)
+	}
+	if on, err := (S3Config{}).Enabled(); on || err != nil {
+		t.Errorf("empty section: Enabled() = %v, %v; want false, nil", on, err)
+	}
+
+	tests := []struct {
+		field  string
+		modify func(*S3Config)
+	}{
+		{"s3.region", func(c *S3Config) { c.Region = "" }},
+		{"s3.bucket", func(c *S3Config) { c.Bucket = "" }},
+		{"s3.access_key_id", func(c *S3Config) { c.AccessKeyID = "" }},
+		{"s3.secret_access_key", func(c *S3Config) { c.SecretAccessKey = "" }},
+		// An endpoint alone is a section that was started, not an empty one.
+		{"s3.region", func(c *S3Config) { *c = S3Config{Endpoint: "https://storage.example.com"} }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.field, func(t *testing.T) {
+			c := full
+			tt.modify(&c)
+			on, err := c.Enabled()
+			if on || err == nil || !strings.Contains(err.Error(), tt.field) {
+				t.Errorf("Enabled() = %v, %v; want an error naming %s", on, err, tt.field)
+			}
+		})
+	}
+}
+
 func TestAzureSQLConnString(t *testing.T) {
 	cfg := AzureSQLConfig{Host: "cube.database.windows.net", Username: "bot", Password: "p@ss/w:rd?#%&", Database: "cube crafter"}
 	got, err := cfg.ConnString()

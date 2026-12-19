@@ -16,11 +16,13 @@ import (
 	"cubecrafter/app/adapter/imaging"
 	"cubecrafter/app/adapter/postgres"
 	"cubecrafter/app/adapter/scrambler"
+	"cubecrafter/app/catalog"
 	"cubecrafter/app/endpoints"
 	"cubecrafter/app/endpoints/command"
 	"cubecrafter/app/endpoints/component"
 	"cubecrafter/app/endpoints/session"
 	platformconfig "cubecrafter/app/platform/config"
+	"cubecrafter/app/storage"
 	"cubecrafter/app/usecase"
 )
 
@@ -98,6 +100,12 @@ func run(logger *slog.Logger) error {
 			members.Stop()
 		})
 	})
+	// The algorithm pictures load before anything can ask for them, so they
+	// are only read afterwards.
+	algorithms, err := algorithmImages(ctx, cfg.S3, logger)
+	if err != nil {
+		return err
+	}
 	// Timers live only in memory: a restart loses them.
 	timers := session.NewStore(session.IdleTimeout, component.TimerExpired(discordService, logger))
 	commands := command.All(command.Deps{
@@ -114,6 +122,7 @@ func run(logger *slog.Logger) error {
 		DisableReminder: usecase.NewDisableReminder(db, db),
 		ScrambleImage:   imaging.Prepare,
 		Timers:          timers,
+		Algorithms:      algorithms,
 	})
 	if err := discordService.RegisterCommands(ctx, appID, devGuildID, command.Definitions(commands)); err != nil {
 		return fmt.Errorf("register commands: %w", err)
@@ -135,6 +144,7 @@ func run(logger *slog.Logger) error {
 		Timers:      timers,
 		RecordSolve: usecase.NewRecordSolve(txm),
 		SetReminder: usecase.NewSetReminder(txm),
+		Algorithms:  algorithms,
 	}) {
 		router.Component(rt.Pattern, rt.Handler)
 	}
@@ -153,4 +163,38 @@ func run(logger *slog.Logger) error {
 	}
 	gw := gateway.NewManager(options)
 	return gw.Run(ctx)
+}
+
+// algorithmImages preloads the pictures /oll and /pll show, from the bucket in
+// cfg. With no s3 section, or for any picture S3 fails to give, the commands
+// show text only: a picture is never a reason not to start. A section filled
+// in only partly is, since it is a typo to fix.
+func algorithmImages(ctx context.Context, cfg platformconfig.S3Config, logger *slog.Logger) (catalog.Images, error) {
+	enabled, err := cfg.Enabled()
+	if err != nil {
+		return catalog.Images{}, err
+	}
+	if !enabled {
+		logger.Info("algorithm pictures off: no s3 section")
+		return catalog.Images{}, nil
+	}
+	client, err := storage.NewClient(&http.Client{Timeout: 10 * time.Second}, storage.Config{
+		Region:          cfg.Region,
+		Bucket:          cfg.Bucket,
+		AccessKeyID:     cfg.AccessKeyID,
+		SecretAccessKey: cfg.SecretAccessKey,
+		Endpoint:        cfg.Endpoint,
+	})
+	if err != nil {
+		return catalog.Images{}, fmt.Errorf("config: s3: %w", err)
+	}
+	start := time.Now()
+	images, report := catalog.Preload(ctx, client)
+	attrs := []any{"loaded", report.Loaded, "missing", report.Missing, "took", time.Since(start).Round(time.Millisecond)}
+	if report.Err != nil {
+		logger.Warn("algorithm pictures loaded", append(attrs, "err", report.Err)...)
+	} else {
+		logger.Info("algorithm pictures loaded", attrs...)
+	}
+	return images, nil
 }
