@@ -237,6 +237,30 @@ func (c *Client) GetGuild(ctx context.Context, guildID int64) (*http.Response, e
 	return c.Do(req)
 }
 
+// CreateDM opens the direct-message channel with a user, or returns the one
+// already open: POST /users/@me/channels. Discord returns 200 with the
+// channel.
+func (c *Client) CreateDM(ctx context.Context, recipientID int64) (*http.Response, error) {
+	req, err := newJSONRequest(ctx, http.MethodPost, apiURL+"/users/@me/channels", createDMRequest{RecipientID: recipientID})
+	if err != nil {
+		return nil, err
+	}
+	return c.Do(req)
+}
+
+// CreateMessage posts a message in a channel, a server's or a DM:
+// POST /channels/{channel}/messages. Discord returns 200 with the message. A
+// message with Files is sent as a multipart body.
+func (c *Client) CreateMessage(ctx context.Context, channelID int64, body MessageRequest) (*http.Response, error) {
+	u := apiURL + "/channels/" + strconv.FormatInt(channelID, 10) + "/messages"
+	body = withAttachments(body)
+	req, err := newMessageRequest(ctx, http.MethodPost, u, body, body.Files)
+	if err != nil {
+		return nil, err
+	}
+	return c.Do(req)
+}
+
 // withAttachments returns m with Attachments listing its Files, which Discord
 // needs to match each uploaded file to the message. A message without files
 // is returned as it is.

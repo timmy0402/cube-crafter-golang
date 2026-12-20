@@ -33,6 +33,9 @@ s3:
   # Only for S3-compatible storage, such as "https://<account>.r2.cloudflarestorage.com".
   # Empty means AWS S3.
   endpoint: ""
+# The server count is posted to these bot lists hourly, only when the token is
+# set and dev_guild_id is empty (production). topgg.token is a Top.gg v1
+# project token; a legacy v0 token is refused.
 topgg:
   token: ""
 botlist:

@@ -47,10 +47,11 @@ err := gw.Run(ctx) // blocks until ctx is cancelled or a fatal close
 | `UpdatePresence(ctx, p) error` | Sends op 3 on every shard that is currently connected, and stores `p` for later Identifies. |
 | `Ready() <-chan struct{}` | Closed once every shard has received its first READY. Background jobs should wait on this. |
 | `GuildCount() int` | Guilds across all shards, tracked from READY, GUILD_CREATE and GUILD_DELETE. During a re-identify it keeps the last known count until READY replaces it. |
+| `UserID() int64` | The bot's own user ID, from READY's `user.id`; 0 before the first READY. The welcome message needs it (`jobs.md`). |
 
 ### Events
 
-`Event{Shard, Seq, Type, Data}`. `Type` is the dispatch name (`"INTERACTION_CREATE"`, `"GUILD_CREATE"`, …) and `Data` is the raw `d` as a `jsontext.Value`. The handler decodes `Data` itself.
+`Event{Shard, Seq, Type, Data, Joined}`. `Type` is the dispatch name (`"INTERACTION_CREATE"`, `"GUILD_CREATE"`, …) and `Data` is the raw `d` as a `jsontext.Value`. The handler decodes `Data` itself. `Joined` is true on a GUILD_CREATE for a guild the shard's set didn't hold: the bot was just added to it. READY puts every guild in the set and an outage's GUILD_DELETE (`unavailable: true`) keeps it there, so the GUILD_CREATEs that fill in READY's guilds or end an outage aren't joins, while a re-invite after a removal is. Discord's docs list the three reasons for a GUILD_CREATE but give no flag for a join, so this rule is ours (`trackGuild`).
 
 - Every dispatch is passed to the handler, READY and RESUMED included.
 - Each event runs on its own goroutine. A slow handler therefore can't hold up the read loop, which would otherwise miss heartbeat ACKs and wrongly treat the connection as dead.
@@ -137,14 +138,14 @@ go test -race ./app/adapter/discord/...   # -race on Windows needs cgo + gcc (ms
 |---|---|
 | `close_test.go` | Close-code and error classification, `CloseError` |
 | `limiter_test.go` | Send window with reserved heartbeat slots, Identify spacing per key, spending the daily Identify budget, `sleep` |
-| `shard_test.go` | Identify, dispatch and heartbeat; null heartbeat; op 1, and op 1 restarting the interval; op 7; missed ACK; op 9; fatal and retryable close codes; heartbeats read during the Identify wait; Identify budget awaited before dialing; payload size; `connectURL` |
+| `shard_test.go` | Identify, dispatch and heartbeat; `Event.Joined` for each GUILD_CREATE case (filling in, a join, an outage and its end, a removal and a re-invite) and READY's user ID; null heartbeat; op 1, and op 1 restarting the interval; op 7; missed ACK; op 9; fatal and retryable close codes; heartbeats read during the Identify wait; Identify budget awaited before dialing; payload size; `connectURL` |
 | `manager_test.go` | Shutdown order (handlers finish, then 1000), fatal close during shutdown, guild count (including through a re-identify), startup in groups with `Ready()`, `UpdatePresence`, Identify budget, required options |
 | `mock_test.go` | Shared helpers only, no tests |
 
 `mock_test.go` has these helpers:
 
 - `fakeGateway`: an `httptest` websocket server that plays Discord's side. `accept()` returns each connection the client opens.
-- `fakeConn`: sends payloads with `hello`, `dispatch`, `ready` and `op`, and receives them with `expect` and `waitBeat`. It ACKs heartbeats automatically while `autoAck` is set.
+- `fakeConn`: sends payloads with `hello`, `dispatch`, `ready` (whose `user.id` is `testBotUserID`) and `op`, and receives them with `expect` and `waitBeat`. It ACKs heartbeats automatically while `autoAck` is set.
 - `startManager(t, fg, setup)`: runs a `Manager` against the fake server, with `testTimings()` (millisecond delays, and no random early first heartbeat). `setup` can change `Options`, the fake `/gateway/bot` answer and the timings. The returned harness has `stop()` (cancel `Run` and return its error) and `wait()` (wait for `Run` to return by itself).
 - `waitFor(t, what, cond)`: polls `cond` until it holds, or fails after the test timeout.
 
@@ -160,6 +161,7 @@ Requires `config.yaml` with a test bot token.
 
 ## Not built yet
 
-- The status-rotation job (op 3 every 15 min through `UpdatePresence`), and starting jobs only after `Ready()`.
+The status rotation (op 3 every 15 min through `UpdatePresence`) and the jobs that start after `Ready()` are built in phase 6 (`jobs.md`). `UpdatePresence` skips a shard between connections: a shard that identifies again sends the stored presence in Identify, but a resume sends none, so that shard shows the new presence from the next update. Not built:
+
 - Transport compression (`zlib-stream` / `zstd-stream`) and ETF encoding. Neither is planned.
 - Heartbeat latency reporting.

@@ -210,6 +210,7 @@ func (s *shard) onReady(c *connection, r readyResponse) {
 	s.conn = c
 	n := len(s.guilds)
 	s.mu.Unlock()
+	s.m.userID.Store(r.User.ID)
 
 	c.healthy = true
 	s.log.Info("gateway: ready", "guilds", n)
@@ -226,16 +227,22 @@ func (s *shard) onResumed(c *connection) {
 }
 
 // trackGuild keeps the guild set current. A GUILD_DELETE with unavailable set
-// is an outage, not a removal, so the guild stays counted.
-func (s *shard) trackGuild(created bool, g guildResponse) {
+// is an outage, not a removal, so the guild stays counted. It reports whether
+// a GUILD_CREATE is a join: a guild the set didn't hold. READY puts every
+// guild in the set, so the GUILD_CREATEs that fill them in, or end an outage,
+// aren't joins.
+func (s *shard) trackGuild(created bool, g guildResponse) (joined bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
 	case created:
+		_, known := s.guilds[g.ID]
 		s.guilds[g.ID] = struct{}{}
+		return !known && !g.Unavailable
 	case !g.Unavailable:
 		delete(s.guilds, g.ID)
 	}
+	return false
 }
 
 func (s *shard) guildCount() int {
@@ -483,6 +490,7 @@ func (c *connection) dispatch(p payloadResponse) {
 		s.seq.Store(*p.S)
 	}
 
+	var joined bool
 	switch p.T {
 	case "READY":
 		var r readyResponse
@@ -499,10 +507,10 @@ func (c *connection) dispatch(p payloadResponse) {
 			s.log.Warn("gateway: undecodable guild event", "type", p.T, "err", err)
 			break
 		}
-		s.trackGuild(p.T == "GUILD_CREATE", g)
+		joined = s.trackGuild(p.T == "GUILD_CREATE", g)
 	}
 
-	s.m.deliver(Event{Shard: s.id, Seq: s.seq.Load(), Type: p.T, Data: p.D})
+	s.m.deliver(Event{Shard: s.id, Seq: s.seq.Load(), Type: p.T, Data: p.D, Joined: joined})
 }
 
 // send encodes and writes one payload, within the connection's send limit.

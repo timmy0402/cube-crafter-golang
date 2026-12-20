@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"cubecrafter/app/adapter/discord/gateway"
+	"cubecrafter/app/usecase"
 )
 
 // Service wraps the raw API calls on Client: it checks each response's status,
@@ -46,6 +47,8 @@ const (
 	routeGuildCommands       = "PUT /applications/{app}/guilds/{guild}/commands"
 	routeGuildMembers        = "GET /guilds/{guild}/members"
 	routeGuild               = "GET /guilds/{guild}"
+	routeCreateDM            = "POST /users/@me/channels"
+	routeCreateMessage       = "POST /channels/{channel}/messages"
 )
 
 // guildMemberPageSize is the most members one GET /guilds/{guild}/members
@@ -218,6 +221,41 @@ func (s *Service) GuildName(ctx context.Context, guildID int64) (string, error) 
 	return g.Name, nil
 }
 
+// SendDM sends m to a user as a direct message: it opens the DM channel (or
+// gets the one already open), then posts m in it. Its error wraps
+// usecase.ErrRecipientUnreachable when Discord says the user can't be
+// messaged, such as when they don't accept direct messages.
+func (s *Service) SendDM(ctx context.Context, userID int64, m MessageRequest) error {
+	resp, err := s.client.CreateDM(ctx, userID)
+	if err != nil {
+		return requestError(routeCreateDM, err)
+	}
+	defer resp.Body.Close()
+	if err := checkStatus(resp, routeCreateDM); err != nil {
+		return err
+	}
+	var ch channelResponse
+	if err := json.UnmarshalRead(resp.Body, &ch, decodeOpts); err != nil {
+		return fmt.Errorf("discord: decode %s: %w", routeCreateDM, err)
+	}
+	if ch.ID == 0 {
+		return fmt.Errorf("discord: %s: no channel ID in the response", routeCreateDM)
+	}
+	return s.SendMessage(ctx, ch.ID, m)
+}
+
+// SendMessage posts m in a channel. In a server's channel the bot needs
+// permission to post there; otherwise the error is an *APIError with status
+// 403.
+func (s *Service) SendMessage(ctx context.Context, channelID int64, m MessageRequest) error {
+	resp, err := s.client.CreateMessage(ctx, channelID, m)
+	if err != nil {
+		return requestError(routeCreateMessage, err)
+	}
+	defer resp.Body.Close()
+	return checkStatus(resp, routeCreateMessage)
+}
+
 // requestError wraps an error from sending a request. A *url.Error repeats
 // the full URL, interaction token included, so only its cause is kept.
 func requestError(route string, err error) error {
@@ -227,12 +265,41 @@ func requestError(route string, err error) error {
 	return fmt.Errorf("discord: %s: %w", route, err)
 }
 
-// checkStatus returns an error for a non-2xx response, including the start of
-// its body, which is where Discord explains what went wrong.
+// Discord's JSON error codes that mean a user can't be sent a direct message.
+const (
+	codeCannotMessageUser = 50007 // "Cannot send messages to this user"
+	codeNoMutualGuilds    = 50278 // "… due to having no mutual guilds"
+)
+
+// APIError is a response from Discord with a status outside 2xx.
+// errors.Is matches it with usecase.ErrRecipientUnreachable when Discord
+// says the user can't be sent a direct message.
+type APIError struct {
+	Route  string // the call, with placeholders: "POST /channels/{channel}/messages"
+	Status int    // the HTTP status code
+	Code   int    // Discord's JSON error code; 0 if the body had none
+	text   string // the status and the start of the body
+}
+
+func (e *APIError) Error() string { return "discord: " + e.Route + ": " + e.text }
+
+func (e *APIError) Unwrap() error {
+	if e.Code == codeCannotMessageUser || e.Code == codeNoMutualGuilds {
+		return usecase.ErrRecipientUnreachable
+	}
+	return nil
+}
+
+// checkStatus returns an *APIError for a non-2xx response, including the
+// start of its body, which is where Discord explains what went wrong.
 func checkStatus(resp *http.Response, route string) error {
 	if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
 		return nil
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
-	return fmt.Errorf("discord: %s: %s: %s", route, resp.Status, body)
+	var b struct {
+		Code int `json:"code"`
+	}
+	_ = json.Unmarshal(body, &b, decodeOpts) // the body may be cut short, or not JSON
+	return &APIError{Route: route, Status: resp.StatusCode, Code: b.Code, text: resp.Status + ": " + string(body)}
 }

@@ -1,16 +1,20 @@
 package discord
 
 import (
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"cubecrafter/app/adapter/discord/gateway"
+	"cubecrafter/app/usecase"
 )
 
 func TestServiceGatewayBot(t *testing.T) {
@@ -300,4 +304,104 @@ func TestServiceSendFollowupErrorHidesToken(t *testing.T) {
 	if strings.Contains(err.Error(), token) {
 		t.Fatalf("SendFollowup = %v, want the token left out", err)
 	}
+}
+
+// dmServer plays Discord's side of a direct message: POST /users/@me/channels
+// opens channel 777, and POST /channels/777/messages answers with status and
+// body. The returned func gives every request it received, in order.
+func dmServer(t *testing.T, status int, body string) (*httptest.Server, func() []recordedRequest) {
+	t.Helper()
+	var (
+		mu  sync.Mutex
+		got []recordedRequest
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		got = append(got, recordedRequest{r.Method, r.URL.Path, r.Header.Get("Content-Type"), string(b)})
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/api/v10/users/@me/channels":
+			_, _ = w.Write([]byte(`{"id": "777", "type": 1, "recipients": []}`))
+		case "/api/v10/channels/777/messages":
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, func() []recordedRequest {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(got)
+	}
+}
+
+func TestServiceSendDM(t *testing.T) {
+	srv, requests := dmServer(t, http.StatusOK, `{"id": "1"}`)
+	if err := NewService(testClient(t, srv, "t")).SendDM(t.Context(), 500, MessageRequest{Content: "hello"}); err != nil {
+		t.Fatalf("SendDM = %v, want nil", err)
+	}
+	want := []recordedRequest{
+		{http.MethodPost, "/api/v10/users/@me/channels", "application/json", `{"recipient_id":"500"}`},
+		{http.MethodPost, "/api/v10/channels/777/messages", "application/json", `{"content":"hello"}`},
+	}
+	if got := requests(); !slices.Equal(got, want) {
+		t.Fatalf("requests = %+v, want %+v", got, want)
+	}
+}
+
+// A refused direct message matches usecase.ErrRecipientUnreachable only when
+// Discord says the user can't be messaged.
+func TestServiceSendDMRefused(t *testing.T) {
+	tests := []struct {
+		name            string
+		body            string
+		wantUnreachable bool
+	}{
+		{"DMs closed", `{"message": "Cannot send messages to this user", "code": 50007}`, true},
+		{"no mutual guilds", `{"message": "Cannot send messages to this user due to having no mutual guilds", "code": 50278}`, true},
+		{"missing permissions", `{"message": "Missing Permissions", "code": 50013}`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, _ := dmServer(t, http.StatusForbidden, tt.body)
+			err := NewService(testClient(t, srv, "t")).SendDM(t.Context(), 500, MessageRequest{Content: "hello"})
+			if got := errors.Is(err, usecase.ErrRecipientUnreachable); got != tt.wantUnreachable {
+				t.Fatalf("SendDM = %v; unreachable %v, want %v", err, got, tt.wantUnreachable)
+			}
+			apiErr, ok := errors.AsType[*APIError](err)
+			if !ok || apiErr.Status != http.StatusForbidden || apiErr.Route != "POST /channels/{channel}/messages" {
+				t.Fatalf("SendDM = %v, want an *APIError: 403 on the message route", err)
+			}
+		})
+	}
+}
+
+func TestServiceSendMessage(t *testing.T) {
+	t.Run("sent", func(t *testing.T) {
+		srv, last := recordingServer(t, http.StatusOK)
+		m := MessageRequest{Embeds: []EmbedRequest{{Title: "Welcome"}}}
+		if err := NewService(testClient(t, srv, "t")).SendMessage(t.Context(), 9, m); err != nil {
+			t.Fatalf("SendMessage = %v, want nil", err)
+		}
+		if got := last(); got.method != http.MethodPost || got.path != "/api/v10/channels/9/messages" || got.body != `{"embeds":[{"title":"Welcome"}]}` {
+			t.Fatalf("request = %+v, want the embed posted to channel 9", got)
+		}
+	})
+	t.Run("forbidden", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, `{"message": "Missing Access", "code": 50001}`, http.StatusForbidden)
+		}))
+		defer srv.Close()
+		err := NewService(testClient(t, srv, "t")).SendMessage(t.Context(), 9, MessageRequest{Content: "hi"})
+		apiErr, ok := errors.AsType[*APIError](err)
+		if !ok || apiErr.Status != http.StatusForbidden || apiErr.Code != 50001 {
+			t.Fatalf("SendMessage = %v, want an *APIError with 403 and code 50001", err)
+		}
+		if !strings.Contains(err.Error(), "POST /channels/{channel}/messages: 403 Forbidden") {
+			t.Fatalf("SendMessage = %q, want the route and status in the text", err)
+		}
+	})
 }

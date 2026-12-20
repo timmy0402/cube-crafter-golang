@@ -196,6 +196,9 @@ func (c *fakeConn) waitClosed() error {
 	}
 }
 
+// testBotUserID is the bot's user ID in every READY the fake sends.
+const testBotUserID = 900
+
 // ready sends READY with the given guild IDs (as strings, like Discord).
 func (c *fakeConn) ready(fg *fakeGateway, seq int64, sessionID string, guildIDs ...string) {
 	guilds := make([]map[string]any, 0, len(guildIDs))
@@ -206,6 +209,7 @@ func (c *fakeConn) ready(fg *fakeGateway, seq int64, sessionID string, guildIDs 
 		"session_id":         sessionID,
 		"resume_gateway_url": fg.url("/resume"),
 		"guilds":             guilds,
+		"user":               map[string]any{"id": "900", "username": "Cube Crafter", "bot": true},
 	})
 }
 

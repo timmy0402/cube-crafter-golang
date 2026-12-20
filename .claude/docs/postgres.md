@@ -145,6 +145,6 @@ A local dress rehearsal against a seeded SQL Server container, with every expect
 
 ## Not built yet
 
-- The rest of the use cases that call these methods (`RecordSolve`, the daily and reminder ones): they come with their commands. Built so far: `SolveHistory`, `ShowPersonalBests`, `DeleteSolve`, `AdjustSolve` and `Leaderboard`, which calls `Leaderboard` with the member IDs from `MemberSource` (usecase.md). The two writes call `EnsureUser` first, as every write will.
-- The `Notifier` port: with its adapter. (`ScrambleSource` came with the Scrambler client: scrambler.md. `MemberSource` and `Clock` came with `/leaderboard`: usecase.md.)
 - The rehearsal itself.
+
+Every method above now has its use case (usecase.md): phase 6 added the last two, `GenerateDailyScramble` (`GetDailyScramble`, `InsertDailyScramble`) and `DispatchReminders` (`ActiveDailyReminders`, `GetDailySolve`, `MarkReminderSent`), with no new query. The `Notifier` port came with them, implemented by `job.DMReminder` over `discord.Service.SendDM` (jobs.md).

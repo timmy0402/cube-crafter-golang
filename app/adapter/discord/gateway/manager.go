@@ -91,6 +91,7 @@ type Manager struct {
 	presence  atomic.Pointer[PresenceRequest]
 	ready     chan struct{}
 	readyLeft atomic.Int64
+	userID    atomic.Int64 // the bot's user ID, from READY
 	identify  *identifyLimiter
 
 	url    atomic.Pointer[string] // cached gateway URL; never nil
@@ -286,7 +287,9 @@ func (m *Manager) deliver(ev Event) {
 }
 
 // UpdatePresence sends op 3 on every connected shard and keeps p for later
-// Identifies. A shard that is reconnecting picks it up when it identifies.
+// Identifies. A shard between connections is skipped: if it identifies again,
+// its Identify carries p, but a resume sends no presence, so that shard
+// shows p from the next UpdatePresence.
 func (m *Manager) UpdatePresence(ctx context.Context, p PresenceRequest) error {
 	m.presence.Store(&p)
 	var errs []error
@@ -304,6 +307,9 @@ func (m *Manager) UpdatePresence(ctx context.Context, p PresenceRequest) error {
 
 // Ready is closed once every shard has received its first READY.
 func (m *Manager) Ready() <-chan struct{} { return m.ready }
+
+// UserID is the bot's own user ID, from READY; 0 before the first one.
+func (m *Manager) UserID() int64 { return m.userID.Load() }
 
 // GuildCount is the number of guilds the bot is in, from READY,
 // GUILD_CREATE and GUILD_DELETE across all shards.

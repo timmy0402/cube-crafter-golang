@@ -104,6 +104,41 @@ func TestRouterIgnoresWhatItCannotAnswer(t *testing.T) {
 	}
 }
 
+// Only a GUILD_CREATE the gateway marked Joined reaches the OnGuildJoin
+// handler, decoded.
+func TestRouterOnGuildJoin(t *testing.T) {
+	tests := []struct {
+		name     string
+		ev       gateway.Event
+		wantCall bool
+	}{
+		{"joined", gateway.Event{Type: "GUILD_CREATE", Joined: true, Data: []byte(`{"id": "7", "name": "Cube Club"}`)}, true},
+		{"filled in, not joined", gateway.Event{Type: "GUILD_CREATE", Data: []byte(`{"id": "7"}`)}, false},
+		{"undecodable", gateway.Event{Type: "GUILD_CREATE", Joined: true, Data: []byte(`{"id":`)}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := NewRouter(&fakeResponder{}, discardLogger())
+			var got []discord.GuildCreate
+			r.OnGuildJoin(func(ctx context.Context, g discord.GuildCreate) {
+				if _, ok := ctx.Deadline(); !ok {
+					t.Error("handler context has no deadline")
+				}
+				got = append(got, g)
+			})
+
+			r.HandleEvent(t.Context(), tt.ev)
+
+			if tt.wantCall != (len(got) == 1) {
+				t.Fatalf("handler got %+v, want called %v", got, tt.wantCall)
+			}
+			if tt.wantCall && (got[0].ID != 7 || got[0].Name != "Cube Club") {
+				t.Fatalf("handler got %+v, want guild 7 Cube Club", got[0])
+			}
+		})
+	}
+}
+
 func TestRouterRepliesWithErrorWhenItCannotRunTheCommand(t *testing.T) {
 	tests := []struct {
 		name        string

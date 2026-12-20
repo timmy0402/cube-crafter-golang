@@ -147,6 +147,8 @@ type Router struct {
 	commands   map[string]Handler
 	components []componentRoute
 	middleware []Middleware
+	// onGuildJoin, when set, is told about each server the bot is added to.
+	onGuildJoin GuildJoinHandler
 }
 
 // NewRouter returns a router that answers through responder.
@@ -191,9 +193,26 @@ func (r *Router) Component(pattern string, h Handler) {
 	r.components = append(r.components, componentRoute{pattern: pattern, parts: parts, h: h})
 }
 
-// HandleEvent satisfies gateway.Handler. It answers INTERACTION_CREATE and
-// ignores every other event. The gateway runs it on its own goroutine.
+// GuildJoinHandler is told about a server the bot has just been added to.
+type GuildJoinHandler func(ctx context.Context, g discord.GuildCreate)
+
+// guildJoinTimeout caps the work on one server the bot was added to.
+const guildJoinTimeout = 30 * time.Second
+
+// OnGuildJoin calls h for every server the bot is added to: a GUILD_CREATE
+// the gateway marked Joined.
+func (r *Router) OnGuildJoin(h GuildJoinHandler) {
+	r.onGuildJoin = h
+}
+
+// HandleEvent satisfies gateway.Handler. It answers INTERACTION_CREATE, passes
+// a joined GUILD_CREATE to the OnGuildJoin handler, and ignores every other
+// event. The gateway runs it on its own goroutine.
 func (r *Router) HandleEvent(ctx context.Context, ev gateway.Event) {
+	if ev.Type == "GUILD_CREATE" && ev.Joined && r.onGuildJoin != nil {
+		r.guildJoined(ctx, ev)
+		return
+	}
 	if ev.Type != "INTERACTION_CREATE" {
 		r.log.Debug("gateway event", "type", ev.Type, "shard", ev.Shard, "seq", ev.Seq)
 		return
@@ -207,6 +226,18 @@ func (r *Router) HandleEvent(ctx context.Context, ev gateway.Event) {
 	ctx, cancel := context.WithTimeout(ctx, interactionTimeout)
 	defer cancel()
 	r.handle(ctx, &in)
+}
+
+// guildJoined passes a server the bot was added to to the OnGuildJoin handler.
+func (r *Router) guildJoined(ctx context.Context, ev gateway.Event) {
+	g, err := discord.DecodeGuildCreate(ev.Data)
+	if err != nil {
+		r.log.Error("endpoints: dropping guild join", "err", err, "shard", ev.Shard, "seq", ev.Seq)
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, guildJoinTimeout)
+	defer cancel()
+	r.onGuildJoin(ctx, g)
 }
 
 // route is the handler of one interaction, and how the router treats it.

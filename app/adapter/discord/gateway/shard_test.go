@@ -48,6 +48,46 @@ func TestIdentifyDispatchAndHeartbeat(t *testing.T) {
 	c.waitBeat("5")
 }
 
+// Only a GUILD_CREATE for a guild the shard didn't know is a join. READY also
+// gives the bot's user ID.
+func TestGuildCreateJoined(t *testing.T) {
+	fg := newFakeGateway(t)
+	h := startManager(t, fg, nil)
+
+	c := fg.accept()
+	c.hello(60_000)
+	c.expect(opIdentify)
+	c.ready(fg, 1, "sess-1", "1")
+	h.waitEvent(t, "READY")
+	if got := h.m.UserID(); got != testBotUserID {
+		t.Fatalf("UserID = %d, want %d", got, testBotUserID)
+	}
+
+	steps := []struct {
+		what       string
+		typ        string
+		d          map[string]any
+		wantJoined bool
+	}{
+		{"filling in a guild READY listed", "GUILD_CREATE", map[string]any{"id": "1"}, false},
+		{"added to a guild", "GUILD_CREATE", map[string]any{"id": "2"}, true},
+		{"an outage starts", "GUILD_DELETE", map[string]any{"id": "2", "unavailable": true}, false},
+		{"the outage ends", "GUILD_CREATE", map[string]any{"id": "2"}, false},
+		{"removed", "GUILD_DELETE", map[string]any{"id": "2"}, false},
+		{"added again", "GUILD_CREATE", map[string]any{"id": "2"}, true},
+	}
+	// One at a time: handlers run on their own goroutines, so events sent
+	// together could arrive in any order.
+	for i, st := range steps {
+		seq := int64(i + 2)
+		c.dispatch(seq, st.typ, st.d)
+		ev := h.waitEvent(t, st.typ)
+		if ev.Seq != seq || ev.Joined != st.wantJoined {
+			t.Fatalf("%s: event seq %d, Joined %v; want seq %d, Joined %v", st.what, ev.Seq, ev.Joined, seq, st.wantJoined)
+		}
+	}
+}
+
 func TestHeartbeatBeforeFirstDispatchSendsNull(t *testing.T) {
 	fg := newFakeGateway(t)
 	startManager(t, fg, nil)

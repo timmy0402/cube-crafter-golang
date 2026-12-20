@@ -1,6 +1,6 @@
 # Scrambler and the scramble picture
 
-`/scramble` and `/sessions` get their scrambles from the **Scrambler**, an Azure Function behind API Management. `app/adapter/scrambler` is its client, and `app/adapter/imaging` turns the picture it returns into the one the bot sends. The daily scramble job (phase 6) will use the same client.
+`/scramble` and `/sessions` get their scrambles from the **Scrambler**, an Azure Function behind API Management. `app/adapter/scrambler` is its client, and `app/adapter/imaging` turns the picture it returns into the one the bot sends. The daily scramble job (phase 6, `jobs.md`) uses the same client, through `usecase.GenerateDailyScramble`: its 60 s timeout covers a cold start at midnight, and a failure is tried again every 5 minutes.
 
 ## Files
 

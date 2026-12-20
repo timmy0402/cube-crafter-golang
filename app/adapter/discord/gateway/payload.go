@@ -38,6 +38,9 @@ type readyResponse struct {
 	SessionID        string          `json:"session_id"`
 	ResumeGatewayURL string          `json:"resume_gateway_url"`
 	Guilds           []guildResponse `json:"guilds"`
+	User             struct {
+		ID int64 `json:"id,string"`
+	} `json:"user"` // the bot's own user
 }
 
 // guildResponse is the part of a guild object the gateway needs for its guild
@@ -114,4 +117,8 @@ type Event struct {
 	Seq   int64
 	Type  string         // "INTERACTION_CREATE", "GUILD_CREATE", …
 	Data  jsontext.Value // the payload's "d", undecoded
+	// Joined is true on a GUILD_CREATE for a guild the shard didn't know: the
+	// bot was just added to it. The GUILD_CREATEs that fill in the guilds READY
+	// listed, or bring back one that was in an outage, aren't joins.
+	Joined bool
 }

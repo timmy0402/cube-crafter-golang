@@ -124,6 +124,19 @@ type MemberSource interface {
 	GuildMembers(ctx context.Context, guildID int64) (Guild, error)
 }
 
+// ErrRecipientUnreachable is wrapped by a Notifier's error when the user can't
+// be messaged at all, such as when they don't accept direct messages. Trying
+// again won't help.
+var ErrRecipientUnreachable = errors.New("usecase: the user can't be messaged")
+
+// Notifier tells a user something outside any command.
+type Notifier interface {
+	// RemindDaily reminds the user with this Discord ID to play today's daily
+	// challenge. Its error wraps ErrRecipientUnreachable when they can't be
+	// messaged.
+	RemindDaily(ctx context.Context, discordID int64) error
+}
+
 // Clock tells the time. The daily challenge's "today" comes from it, so a test
 // can choose the day.
 type Clock interface {

@@ -62,6 +62,10 @@ type fakeStore struct {
 	// reminderErr, when set, is what every reminder method returns, as a
 	// database that is down would.
 	reminderErr error
+	// markErr, when set, is what MarkReminderSent returns.
+	markErr error
+	// badReminders are the IDs ActiveDailyReminders reports as unparsable.
+	badReminders []int64
 }
 
 func newFakeStore() *fakeStore {
@@ -204,6 +208,48 @@ func (s *fakeStore) GetDailyScramble(_ context.Context, d civil.Date) (challenge
 	return c, ok, nil
 }
 
+// InsertDailyScramble stores the challenge unless its date has one, as the
+// adapter's ON CONFLICT DO NOTHING does.
+func (s *fakeStore) InsertDailyScramble(_ context.Context, c challenge.Daily) (bool, error) {
+	s.calls = append(s.calls, "InsertDailyScramble")
+	if _, dup := s.dailies[c.Date]; dup {
+		return false, nil
+	}
+	s.dailies[c.Date] = c
+	return true, nil
+}
+
+// ActiveDailyReminders returns the reminders that are on, by ID, with their
+// user's Discord ID, and badReminders.
+func (s *fakeStore) ActiveDailyReminders(context.Context) ([]reminder.Active, []int64, error) {
+	s.calls = append(s.calls, "ActiveDailyReminders")
+	if s.reminderErr != nil {
+		return nil, nil, s.reminderErr
+	}
+	var active []reminder.Active
+	for _, u := range s.users {
+		if r, ok := s.reminders[u.ID]; ok && r.Active {
+			active = append(active, reminder.Active{Reminder: r, DiscordID: u.DiscordID})
+		}
+	}
+	slices.SortFunc(active, func(a, b reminder.Active) int { return cmp.Compare(a.ID, b.ID) })
+	return active, s.badReminders, nil
+}
+
+func (s *fakeStore) MarkReminderSent(_ context.Context, reminderID int64, localDay civil.Date) error {
+	s.calls = append(s.calls, "MarkReminderSent")
+	if s.markErr != nil {
+		return s.markErr
+	}
+	for userID, r := range s.reminders {
+		if r.ID == reminderID {
+			r.LastSent = localDay
+			s.reminders[userID] = r
+		}
+	}
+	return nil
+}
+
 // UpsertDailyReminder stores the reminder as the adapter does: turned on and
 // never sent, keeping its ID when the user already has one.
 func (s *fakeStore) UpsertDailyReminder(_ context.Context, userID int64, sch reminder.Schedule) error {
@@ -301,6 +347,25 @@ func (f *fakeScrambleSource) Many(_ context.Context, p puzzle.Puzzle, n int) ([]
 	f.calls++
 	f.puzzle, f.countN = p, n
 	return f.scrambles, f.err
+}
+
+// fakeNotifier records whom it reminded. errs makes the reminder to a Discord
+// ID fail; onSend, when set, runs at the start of every call.
+type fakeNotifier struct {
+	errs   map[int64]error
+	onSend func(ctx context.Context)
+	sent   []int64
+}
+
+func (f *fakeNotifier) RemindDaily(ctx context.Context, discordID int64) error {
+	if f.onSend != nil {
+		f.onSend(ctx)
+	}
+	if err := f.errs[discordID]; err != nil {
+		return err
+	}
+	f.sent = append(f.sent, discordID)
+	return nil
 }
 
 // fakeMemberSource answers with guild and err, and records what it was asked.

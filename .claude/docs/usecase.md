@@ -1,11 +1,11 @@
 # Use cases (`app/usecase`)
 
-`app/usecase` is the application layer: what a command (or, later, a job) does, written against the ports in `ports.go` and the domain rules, never against an adapter. A use case knows nothing about Discord; the command handler turns its result into a reply. The use cases are built with their commands, so this package grows phase by phase.
+`app/usecase` is the application layer: what a command or a job does, written against the ports in `ports.go` and the domain rules, never against an adapter. A use case knows nothing about Discord; the command handler turns its result into a reply. The use cases are built with their commands, so this package grows phase by phase.
 
 Fixed choices:
 - One struct per use case, built with a constructor that takes the ports it needs, and one `Execute` method that returns a plain result (Build Plan 5).
 - Imports: the standard library, `app/domain` and `app/usecase` only. `usecase_test.go` enforces it.
-- A write runs in one transaction, and calls `EnsureUser` first. One exception, `DisableReminder` (see Writes).
+- A write runs in one transaction, and calls `EnsureUser` first. Two exceptions, `DisableReminder` and the reminder job's `MarkReminderSent` (see Writes).
 - A refusal is a sentinel error returned from inside the transaction, so nothing it wrote survives.
 - Personal bests are only ever written by `recomputeBests`, from the whole history.
 
@@ -14,7 +14,7 @@ Fixed choices:
 | File | Contents |
 |---|---|
 | `usecase.go` | Package doc. |
-| `ports.go` | `UserRepo`, `SolveRepo`, `StatsRepo`, `ChallengeRepo`, `ReminderRepo`, `Store`, `TxManager`, `TxFunc`; `ScrambleSource` (`One`, `Many`), `Scramble{Text, Image}` and `ErrScramblerUnavailable`, which every error of a `ScrambleSource` wraps. `MemberSource` (`GuildMembers`) and `Guild{Name, MemberIDs}`, whose IDs may be shared and must not be changed. `Clock` (`Now`) and `ClockFunc`, a function that is a `Clock` as `TxFunc` is a `TxManager`: `cmd/main.go` wires `ClockFunc(time.Now)`. |
+| `ports.go` | `UserRepo`, `SolveRepo`, `StatsRepo`, `ChallengeRepo`, `ReminderRepo`, `Store`, `TxManager`, `TxFunc`; `ScrambleSource` (`One`, `Many`), `Scramble{Text, Image}` and `ErrScramblerUnavailable`, which every error of a `ScrambleSource` wraps. `MemberSource` (`GuildMembers`) and `Guild{Name, MemberIDs}`, whose IDs may be shared and must not be changed. `Clock` (`Now`) and `ClockFunc`, a function that is a `Clock` as `TxFunc` is a `TxManager`: `cmd/main.go` wires `ClockFunc(time.Now)`. `Notifier` (`RemindDaily`, named for its intent so the message text stays in `embed`) and `ErrRecipientUnreachable`, which a `Notifier`'s error wraps when the user can't be messaged. |
 | `solve.go` | `ErrSolveNotFound`, `ErrNotYourSolve`; `ownedSolve` (a solve and its puzzle, if it is the user's); `recomputeBests` (`AllSolveTimes` → `solve.BestsFrom` → `UpsertUserStat`, returning the history it read). |
 | `solve_history.go` | `SolveHistory` (`/time`), `SolveHistoryResult`, `historyLength` (15), `average`. |
 | `personal_bests.go` | `ShowPersonalBests` (`/personal_bests`), `PersonalBestsResult`. |
@@ -27,6 +27,8 @@ Fixed choices:
 | `set_reminder.go` | `SetReminder` (the reminder forms), `SetReminderInput`. |
 | `show_reminder.go` | `ShowReminder` (`/reminder show`). |
 | `disable_reminder.go` | `DisableReminder` (`/reminder disable`). |
+| `generate_daily.go` | `GenerateDailyScramble` (the daily scramble job), `GenerateDailyResult`. |
+| `dispatch_reminders.go` | `DispatchReminders` (the reminder job), `DispatchResult`, `reminderSendLimit`. |
 
 ## The use cases
 
@@ -44,6 +46,8 @@ Fixed choices:
 | `SetReminder` | `TxManager` | Yes | `(ctx, SetReminderInput) (reminder.Schedule, error)`. `reminder.ParseSchedule` **before** the transaction: a bad time or zone returns `reminder.ErrInvalidTime` or `ErrInvalidTimezone` with nothing opened or written, not even the user row. Then `EnsureUser` → `UpsertDailyReminder`, which turns the reminder on and clears the day it was last sent. Returns the schedule, trimmed, for the reply. |
 | `ShowReminder` | `UserRepo`, `ReminderRepo` | — | `(ctx, discordID) (reminder.Reminder, bool, error)`. `GetUser`, then `GetDailyReminder`. `ok` is false for no user row or no reminder; an off reminder is returned with `Active` false. |
 | `DisableReminder` | `UserRepo`, `ReminderRepo` | — | `(ctx, discordID) (found bool, error)`. `GetUser`, then `DisableDailyReminder`. `found` is false for no user row or no reminder; a reminder already off is found. |
+| `GenerateDailyScramble` | `ChallengeRepo`, `ScrambleSource`, `Clock` | — | `(ctx) (GenerateDailyResult, error)`. Today is `challenge.DateFor(clock.Now())`. `GetDailyScramble(today)`: found returns `Created: false` without calling the Scrambler. Otherwise `One(challenge.Puzzle)`, then `InsertDailyScramble` (`ON CONFLICT DO NOTHING`), whose `inserted` is `Created`. A Scrambler error (wrapping `ErrScramblerUnavailable`) writes nothing. |
+| `DispatchReminders` | `ReminderRepo`, `ChallengeRepo`, `Notifier`, `Clock` | — | `(ctx) (DispatchResult, error)`. Reads the clock once, then `ActiveDailyReminders`; for each due one (`Schedule.IsDue`): `GetDailySolve` on the **UTC challenge date** (14.11), then `MarkReminderSent` with the user's local date, **then** `RemindDaily` unless the user has played, under its own 10 s context that shutdown doesn't cut. A failed read or mark sends nothing and leaves the reminder for the next minute. Counts `Due`, `Sent`, `AlreadyPlayed`, `Unreachable` (`ErrRecipientUnreachable`), collects `Failed` (each naming the reminder) and `BadIDs`; the error is only the first read's. Stops between reminders once ctx ends. No transaction: each reminder is its own read and one `UPDATE` (jobs.md). |
 
 A read use case reports a user with no row as `Registered: false` (or `ok` false), with no error. It never creates the row: only writes do.
 
@@ -56,7 +60,8 @@ A read use case reports a user with no row as `Registered: false` (or `ok` false
 - **A duplicate daily entry** (`challenge.ErrAlreadyEntered` from `InsertDailySolve`, which uses `ON CONFLICT DO NOTHING` so the transaction stays usable) is returned from inside `RecordSolve`'s transaction, so the solve saved before it is rolled back too.
 - **An unknown `AdjustOp`** is an error from inside the transaction, so nothing is written.
 - **`SetReminder` checks its input before the transaction**, since a bad time or zone needs nothing from the database. The domain's `ParseSchedule` is the one validator, for the forms and for rows read back.
-- **`DisableReminder` is the one write with no transaction and no `EnsureUser`** (Build Plan 5). It is a single `UPDATE`, and a user with no row has no reminder to turn off, so creating the row would be wrong. It reads the user with `GetUser` and stops there if there is none.
+- **`DisableReminder` writes with no transaction and no `EnsureUser`** (Build Plan 5). It is a single `UPDATE`, and a user with no row has no reminder to turn off, so creating the row would be wrong. It reads the user with `GetUser` and stops there if there is none.
+- **So does `DispatchReminders`**, whose only write is `MarkReminderSent`, one `UPDATE` per due reminder, for users who already have a row (their reminder joins it). A transaction around a reminder would hold it open across a Discord call; marking first, then sending, gives the same at-most-once result without one (jobs.md).
 
 ## Adding a use case
 
@@ -87,4 +92,5 @@ No database: every port is a fake (Build Plan 11: assert results and transaction
 | `set_reminder_test.go` | A new user's reminder stored on, in one transaction with `EnsureUser` first, the schedule trimmed; a bad time and a bad zone: their own error, no transaction, no call, no user row; a failed save rolls back the new user row. |
 | `show_reminder_test.go` | No user row (only `GetUser` called), no reminder, on, off; never writes. |
 | `disable_reminder_test.go` | No user row (`DisableDailyReminder` never called, no row created), no reminder, found: turned off with its time and zone kept. |
+| `generate_daily_test.go`, `dispatch_reminders_test.go` | The two job use cases: see `jobs.md`, "Testing". The fakes `InsertDailyScramble`, `ActiveDailyReminders` (`badReminders`), `MarkReminderSent` (`markErr`) and `fakeNotifier` are in `mock_test.go`; `racingStore` (a read that misses a challenge stored meanwhile) in `generate_daily_test.go`. |
 | `usecase_test.go` | The import guard. |

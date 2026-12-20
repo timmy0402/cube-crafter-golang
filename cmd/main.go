@@ -11,17 +11,22 @@ import (
 	"time"
 	_ "time/tzdata" // zone rules for reminders, used when the image has no zone files
 
+	"cubecrafter/app/adapter/botlist"
 	"cubecrafter/app/adapter/discord"
 	"cubecrafter/app/adapter/discord/gateway"
 	"cubecrafter/app/adapter/imaging"
 	"cubecrafter/app/adapter/postgres"
 	"cubecrafter/app/adapter/scrambler"
+	"cubecrafter/app/adapter/topgg"
 	"cubecrafter/app/catalog"
 	"cubecrafter/app/endpoints"
 	"cubecrafter/app/endpoints/command"
 	"cubecrafter/app/endpoints/component"
+	"cubecrafter/app/endpoints/event"
+	"cubecrafter/app/endpoints/job"
 	"cubecrafter/app/endpoints/session"
 	platformconfig "cubecrafter/app/platform/config"
+	"cubecrafter/app/platform/scheduler"
 	"cubecrafter/app/storage"
 	"cubecrafter/app/usecase"
 )
@@ -162,7 +167,56 @@ func run(logger *slog.Logger) error {
 		ShutdownGrace: shutdownGrace,
 	}
 	gw := gateway.NewManager(options)
-	return gw.Run(ctx)
+	router.OnGuildJoin(event.Welcome(discordService, gw, logger))
+
+	// The jobs start once every shard is READY, and stop at shutdown, or when
+	// the gateway stops for good. Their runs in progress end before the pool
+	// closes.
+	jobsCtx, stopJobs := context.WithCancel(ctx)
+	defer stopJobs()
+	clock := usecase.ClockFunc(time.Now)
+	topggStats, botlistStats := botListPosters(cfg, appID, devGuildID, logger)
+	jobs := scheduler.NewRunner(logger)
+	jobs.StartWhen(jobsCtx, gw.Ready(), job.All(job.Deps{
+		DailyScramble: usecase.NewGenerateDailyScramble(db, scrambles, clock),
+		Reminders:     usecase.NewDispatchReminders(db, db, job.DMReminder{Sender: discordService}, clock),
+		Gateway:       gw,
+		TopGG:         topggStats,
+		BotList:       botlistStats,
+		Log:           logger,
+	})...)
+
+	err = gw.Run(ctx)
+	stopJobs()
+	jobs.Wait()
+	return err
+}
+
+// botListTimeout bounds one post of the server count to a bot list.
+const botListTimeout = 10 * time.Second
+
+// botListPosters returns the clients that post the server count to Top.gg and
+// DiscordBotList. Each is nil, and posts nothing, unless its token is set and
+// the commands are registered globally, which only production does. Top.gg
+// knows the bot by its token alone, so a production token left in a
+// development config would otherwise post the test bot's count to the
+// production listing.
+func botListPosters(cfg *platformconfig.Config, appID, devGuildID int64, logger *slog.Logger) (topggStats, botlistStats job.StatsPoster) {
+	if devGuildID != 0 {
+		logger.Info("bot-list posts off: commands are registered to a dev guild")
+		return nil, nil
+	}
+	httpClient := &http.Client{Timeout: botListTimeout}
+	if cfg.Topgg.Token != "" {
+		topggStats = topgg.NewClient(httpClient, cfg.Topgg.Token)
+	}
+	if cfg.Botlist.Token != "" {
+		botlistStats = botlist.NewClient(httpClient, appID, cfg.Botlist.Token)
+	}
+	if topggStats == nil && botlistStats == nil {
+		logger.Info("bot-list posts off: no topgg or botlist token")
+	}
+	return topggStats, botlistStats
 }
 
 // algorithmImages preloads the pictures /oll and /pll show, from the bucket in
