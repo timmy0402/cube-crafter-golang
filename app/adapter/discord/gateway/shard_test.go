@@ -88,6 +88,23 @@ func TestGuildCreateJoined(t *testing.T) {
 	}
 }
 
+// A join is only told apart against the guild list of the session's READY:
+// after a READY that doesn't decode, no GUILD_CREATE is one.
+func TestGuildCreateAfterUndecodableReadyIsNotAJoin(t *testing.T) {
+	fg := newFakeGateway(t)
+	h := startManager(t, fg, nil)
+
+	c := fg.accept()
+	c.hello(60_000)
+	c.expect(opIdentify)
+	c.dispatch(1, "READY", map[string]any{"session_id": "sess-1", "guilds": 5}) // guilds isn't a list
+	h.waitEvent(t, "READY")
+	c.dispatch(2, "GUILD_CREATE", map[string]any{"id": "1"})
+	if ev := h.waitEvent(t, "GUILD_CREATE"); ev.Joined {
+		t.Fatal("GUILD_CREATE after an undecodable READY was marked Joined")
+	}
+}
+
 func TestHeartbeatBeforeFirstDispatchSendsNull(t *testing.T) {
 	fg := newFakeGateway(t)
 	startManager(t, fg, nil)

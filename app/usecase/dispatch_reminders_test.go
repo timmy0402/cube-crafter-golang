@@ -8,11 +8,16 @@ import (
 	"testing"
 	"time"
 
+	"cubecrafter/app/domain/challenge"
 	"cubecrafter/app/domain/civil"
+	"cubecrafter/app/domain/puzzle"
 	"cubecrafter/app/domain/reminder"
 	"cubecrafter/app/domain/solve"
 	"cubecrafter/app/domain/user"
 )
+
+// nineUTC is 09:00 on 2026-12-14 UTC, whose challenge date is dailyToday.
+var nineUTC = time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
 
 func losAngeles(t *testing.T) *time.Location {
 	t.Helper()
@@ -31,11 +36,20 @@ func addReminder(t *testing.T, s *fakeStore, discordID, reminderID int64, hhmm, 
 	return u
 }
 
+// addChallenges stores a daily challenge for each date, so the reminders due
+// then aren't held back.
+func addChallenges(s *fakeStore, dates ...civil.Date) {
+	for _, d := range dates {
+		s.dailies[d] = challenge.Daily{Date: d, Puzzle: puzzle.Cube3, Scramble: "R U R' U'"}
+	}
+}
+
 // An evening reminder west of UTC fires once per local day, although its time
 // is past midnight UTC. The clock is moved, not waited for.
 func TestDispatchRemindersOncePerLocalDay(t *testing.T) {
 	la := losAngeles(t)
 	s := newFakeStore()
+	addChallenges(s, dailyToday, civil.Date{Year: 2026, Month: 12, Day: 15})
 	u := addReminder(t, s, 500, 7, "20:00", "America/Los_Angeles")
 	notifier := &fakeNotifier{}
 	var now time.Time
@@ -90,6 +104,7 @@ func TestDispatchRemindersAlreadyPlayed(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newFakeStore()
+			addChallenges(s, dailyToday)
 			u := addReminder(t, s, 500, 7, "20:00", "America/Los_Angeles")
 			s.daily[dailyKey{u.ID, tt.entryOn}] = solve.Attempt{Raw: secs(10)}
 			notifier := &fakeNotifier{}
@@ -109,32 +124,65 @@ func TestDispatchRemindersAlreadyPlayed(t *testing.T) {
 	}
 }
 
-// A failed mark sends nothing, and leaves the reminder for the next check.
+// A due reminder waits, unmarked, while today's challenge isn't written: the
+// message asks the user to play it. Once it is written, the next check sends
+// the reminder.
+func TestDispatchRemindersWaitForTodaysChallenge(t *testing.T) {
+	s := newFakeStore()
+	u := addReminder(t, s, 500, 7, "00:00", "UTC")
+	notifier := &fakeNotifier{}
+	now := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	uc := NewDispatchReminders(s, s, notifier, ClockFunc(func() time.Time { return now }))
+
+	res, err := uc.Execute(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Due != 1 || res.Deferred != 1 || len(notifier.sent) != 0 {
+		t.Fatalf("result %+v, reminded %v; want 1 due and deferred, nobody reminded", res, notifier.sent)
+	}
+	if got := s.reminders[u.ID].LastSent; !got.IsZero() {
+		t.Fatalf("last sent %v, want unmarked for a later check", got)
+	}
+
+	addChallenges(s, dailyToday)
+	now = now.Add(time.Minute)
+	if res, err = uc.Execute(t.Context()); err != nil || res.Sent != 1 {
+		t.Fatalf("once the challenge is written: result %+v, err %v; want 1 sent", res, err)
+	}
+	if !slices.Equal(notifier.sent, []int64{500}) {
+		t.Fatalf("reminded %v, want 500 once", notifier.sent)
+	}
+}
+
+// The mark comes after the message: when it fails, the message has gone out
+// and the reminder stays unmarked, so the next check sends it again. That is
+// the price of marking after sending.
 func TestDispatchRemindersMarkFails(t *testing.T) {
 	s := newFakeStore()
+	addChallenges(s, dailyToday)
 	u := addReminder(t, s, 500, 7, "09:00", "UTC")
 	s.markErr = errors.New("database down")
 	notifier := &fakeNotifier{}
 
-	res, err := NewDispatchReminders(s, s, notifier, fixedClock(time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))).Execute(t.Context())
+	res, err := NewDispatchReminders(s, s, notifier, fixedClock(nineUTC)).Execute(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(notifier.sent) != 0 || res.Sent != 0 {
-		t.Fatalf("reminded %v, want nobody", notifier.sent)
+	if res.Sent != 1 || !slices.Equal(notifier.sent, []int64{500}) {
+		t.Fatalf("result %+v, reminded %v; want 500 sent before the mark", res, notifier.sent)
 	}
 	if len(res.Failed) != 1 || !errors.Is(res.Failed[0], s.markErr) {
 		t.Fatalf("Failed = %v, want the mark's error", res.Failed)
 	}
-	if got := s.reminders[u.ID].LastSent; got != (civil.Date{}) {
-		t.Fatalf("last sent %v, want never", got)
+	if got := s.reminders[u.ID].LastSent; !got.IsZero() {
+		t.Fatalf("last sent %v, want never: the mark failed", got)
 	}
 }
 
 // A user who can't be messaged is counted apart from a failure. Either way
 // the reminder is marked, and waits for tomorrow.
 func TestDispatchRemindersUnreachable(t *testing.T) {
-	nine := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name            string
 		err             error
@@ -147,20 +195,107 @@ func TestDispatchRemindersUnreachable(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newFakeStore()
+			addChallenges(s, dailyToday)
 			u := addReminder(t, s, 500, 7, "09:00", "UTC")
 			notifier := &fakeNotifier{errs: map[int64]error{500: tt.err}}
 
-			res, err := NewDispatchReminders(s, s, notifier, fixedClock(nine)).Execute(t.Context())
+			res, err := NewDispatchReminders(s, s, notifier, fixedClock(nineUTC)).Execute(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
-			if res.Unreachable != tt.wantUnreachable || len(res.Failed) != tt.wantFailed || res.Sent != 0 {
-				t.Fatalf("result %+v, want %d unreachable, %d failed", res, tt.wantUnreachable, tt.wantFailed)
+			if res.Unreachable != tt.wantUnreachable || len(res.Failed) != tt.wantFailed || res.Sent != 0 || res.Halted != nil {
+				t.Fatalf("result %+v, want %d unreachable, %d failed, not halted", res, tt.wantUnreachable, tt.wantFailed)
 			}
-			if got, want := s.reminders[u.ID].LastSent, (civil.Date{Year: 2026, Month: 12, Day: 14}); got != want {
-				t.Fatalf("last sent %v, want %v", got, want)
+			if got := s.reminders[u.ID].LastSent; got != dailyToday {
+				t.Fatalf("last sent %v, want %v", got, dailyToday)
 			}
 		})
+	}
+}
+
+// threeReminders stores reminders for 500, 600 and 700 at 09:00 UTC, in that
+// order, each last sent on lastSent, and returns their users.
+func threeReminders(t *testing.T, s *fakeStore, lastSent civil.Date) []user.User {
+	t.Helper()
+	var users []user.User
+	for i, discordID := range []int64{500, 600, 700} {
+		u := addReminder(t, s, discordID, int64(7+i), "09:00", "UTC")
+		r := s.reminders[u.ID]
+		r.LastSent = lastSent
+		s.reminders[u.ID] = r
+		users = append(users, u)
+	}
+	return users
+}
+
+// checkLastSent fails unless each user's reminder was last sent on the date
+// at the same index.
+func checkLastSent(t *testing.T, s *fakeStore, users []user.User, want ...civil.Date) {
+	t.Helper()
+	for i, u := range users {
+		if got := s.reminders[u.ID].LastSent; got != want[i] {
+			t.Fatalf("reminder of %d: last sent %v, want %v", u.DiscordID, got, want[i])
+		}
+	}
+}
+
+// When Discord rate limits a message, nothing was sent: that reminder isn't
+// marked, keeping the date it had, and the check stops. It and the ones after
+// it go out at the next check instead of being lost for the day.
+func TestDispatchRemindersRateLimited(t *testing.T) {
+	s := newFakeStore()
+	addChallenges(s, dailyToday)
+	users := threeReminders(t, s, dailyYesterday)
+	notifier := &fakeNotifier{errs: map[int64]error{600: fmt.Errorf("discord: 429 Too Many Requests: %w", ErrRateLimited)}}
+	now := nineUTC
+	uc := NewDispatchReminders(s, s, notifier, ClockFunc(func() time.Time { return now }))
+
+	res, err := uc.Execute(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Due != 2 || res.Sent != 1 || res.Deferred != 1 || len(res.Failed) != 0 || !errors.Is(res.Halted, ErrRateLimited) {
+		t.Fatalf("result %+v; want 2 due, 1 sent, 1 deferred, halted by the rate limit", res)
+	}
+	checkLastSent(t, s, users, dailyToday, dailyYesterday, dailyYesterday)
+
+	notifier.errs = nil
+	now = nineUTC.Add(time.Minute)
+	if res, err = uc.Execute(t.Context()); err != nil || res.Sent != 2 {
+		t.Fatalf("next check: result %+v, err %v; want the other 2 sent", res, err)
+	}
+	if !slices.Equal(notifier.sent, []int64{500, 600, 700}) {
+		t.Fatalf("reminded %v, want 500, 600 and 700 once each", notifier.sent)
+	}
+}
+
+// A message that runs out of time may have gone out, so its mark stays and it
+// waits for tomorrow. The check stops, and the reminders after it go out at
+// the next check.
+func TestDispatchRemindersMessageTimesOut(t *testing.T) {
+	s := newFakeStore()
+	addChallenges(s, dailyToday)
+	users := threeReminders(t, s, civil.Date{})
+	notifier := &fakeNotifier{errs: map[int64]error{600: fmt.Errorf("discord: POST /channels/{channel}/messages: %w", context.DeadlineExceeded)}}
+	now := nineUTC
+	uc := NewDispatchReminders(s, s, notifier, ClockFunc(func() time.Time { return now }))
+
+	res, err := uc.Execute(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Sent != 1 || res.Deferred != 0 || len(res.Failed) != 1 || !errors.Is(res.Halted, context.DeadlineExceeded) {
+		t.Fatalf("result %+v; want 1 sent, 1 failed, halted by the timeout", res)
+	}
+	checkLastSent(t, s, users, dailyToday, dailyToday, civil.Date{})
+
+	notifier.errs = nil
+	now = nineUTC.Add(time.Minute)
+	if res, err = uc.Execute(t.Context()); err != nil || res.Sent != 1 {
+		t.Fatalf("next check: result %+v, err %v; want 700 sent", res, err)
+	}
+	if !slices.Equal(notifier.sent, []int64{500, 700}) {
+		t.Fatalf("reminded %v, want 500 and 700", notifier.sent)
 	}
 }
 
@@ -181,6 +316,7 @@ func TestDispatchRemindersPassesBadIDs(t *testing.T) {
 // message already started.
 func TestDispatchRemindersStopsOnCancel(t *testing.T) {
 	s := newFakeStore()
+	addChallenges(s, dailyToday)
 	addReminder(t, s, 500, 7, "09:00", "UTC")
 	second := addReminder(t, s, 600, 8, "09:00", "UTC")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -192,7 +328,7 @@ func TestDispatchRemindersStopsOnCancel(t *testing.T) {
 		_, hasDeadline = sendCtx.Deadline()
 	}}
 
-	res, err := NewDispatchReminders(s, s, notifier, fixedClock(time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))).Execute(ctx)
+	res, err := NewDispatchReminders(s, s, notifier, fixedClock(nineUTC)).Execute(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,6 +339,33 @@ func TestDispatchRemindersStopsOnCancel(t *testing.T) {
 		t.Fatalf("message context: err %v, deadline %v; want not cut short, with its own limit", sendCtxErr, hasDeadline)
 	}
 	if got := s.reminders[second.ID].LastSent; got != (civil.Date{}) {
+		t.Fatalf("second reminder last sent %v, want untouched for the next check", got)
+	}
+}
+
+// Shutdown arriving while a reminder is being marked, after its message went
+// out, doesn't cut the mark short, so the message isn't sent again after the
+// restart. The next reminder waits for the next check.
+func TestDispatchRemindersShutdownDuringMark(t *testing.T) {
+	s := newFakeStore()
+	addChallenges(s, dailyToday)
+	first := addReminder(t, s, 500, 7, "09:00", "UTC")
+	second := addReminder(t, s, 600, 8, "09:00", "UTC")
+	ctx, cancel := context.WithCancel(t.Context())
+	s.onMark = cancel // shutdown lands while the first reminder is being marked
+	notifier := &fakeNotifier{}
+
+	res, err := NewDispatchReminders(s, s, notifier, fixedClock(nineUTC)).Execute(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Sent != 1 || len(res.Failed) != 0 || !slices.Equal(notifier.sent, []int64{500}) {
+		t.Fatalf("result %+v, reminded %v; want 500 sent, nothing failed", res, notifier.sent)
+	}
+	if got := s.reminders[first.ID].LastSent; got != dailyToday {
+		t.Fatalf("first reminder last sent %v, want %v", got, dailyToday)
+	}
+	if got := s.reminders[second.ID].LastSent; !got.IsZero() {
 		t.Fatalf("second reminder last sent %v, want untouched for the next check", got)
 	}
 }

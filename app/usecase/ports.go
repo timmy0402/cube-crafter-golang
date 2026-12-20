@@ -129,11 +129,17 @@ type MemberSource interface {
 // again won't help.
 var ErrRecipientUnreachable = errors.New("usecase: the user can't be messaged")
 
+// ErrRateLimited is wrapped by a Notifier's error when the message was refused
+// for now because too many were sent: nothing was sent, and a later try can
+// work.
+var ErrRateLimited = errors.New("usecase: rate limited, nothing was sent")
+
 // Notifier tells a user something outside any command.
 type Notifier interface {
 	// RemindDaily reminds the user with this Discord ID to play today's daily
 	// challenge. Its error wraps ErrRecipientUnreachable when they can't be
-	// messaged.
+	// messaged, and ErrRateLimited when nothing was sent because of a rate
+	// limit.
 	RemindDaily(ctx context.Context, discordID int64) error
 }
 

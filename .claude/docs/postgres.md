@@ -48,7 +48,7 @@ Fixed choices:
 | `GetDailyReminder(userID)` | `reminder.Reminder, ok` | On or off. Fails if the stored schedule no longer parses. |
 | `DisableDailyReminder(userID)` | `found bool` | |
 | `ActiveDailyReminders()` | `[]reminder.Active, badIDs` | Joined to `users` for the Discord ID. A row whose stored time or zone no longer parses is skipped and its ID returned, for the dispatcher to log: the adapter has no logger, and one bad row mustn't stop the rest. |
-| `MarkReminderSent(reminderID, localDay)` | | `localDay` is the user's local date, `Schedule.LocalDate(now)`, not the UTC date. |
+| `MarkReminderSent(reminderID, localDay)` | | `localDay` is the user's local date, `Schedule.LocalDate(now)`, not the UTC date. Unconditional; the reminder job calls it after the DM. |
 | `LogCommand(name)` | | `command_log` and the monthly `command_track` count, in one statement. |
 
 ## Conversions
@@ -147,4 +147,4 @@ A local dress rehearsal against a seeded SQL Server container, with every expect
 
 - The rehearsal itself.
 
-Every method above now has its use case (usecase.md): phase 6 added the last two, `GenerateDailyScramble` (`GetDailyScramble`, `InsertDailyScramble`) and `DispatchReminders` (`ActiveDailyReminders`, `GetDailySolve`, `MarkReminderSent`), with no new query. The `Notifier` port came with them, implemented by `job.DMReminder` over `discord.Service.SendDM` (jobs.md).
+Every method above now has its use case (usecase.md): phase 6 added the last two, `GenerateDailyScramble` (`GetDailyScramble`, `InsertDailyScramble`) and `DispatchReminders` (`ActiveDailyReminders`, `GetDailyScramble`, `GetDailySolve`, `MarkReminderSent`), with no new query. The `Notifier` port came with them, implemented by `job.DMReminder` over `discord.Service.SendDM` (jobs.md).

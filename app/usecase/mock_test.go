@@ -64,6 +64,9 @@ type fakeStore struct {
 	reminderErr error
 	// markErr, when set, is what MarkReminderSent returns.
 	markErr error
+	// onMark, when set, runs at the start of MarkReminderSent: a test cancels
+	// the check's context there, as a shutdown arriving during the mark.
+	onMark func()
 	// badReminders are the IDs ActiveDailyReminders reports as unparsable.
 	badReminders []int64
 }
@@ -236,8 +239,14 @@ func (s *fakeStore) ActiveDailyReminders(context.Context) ([]reminder.Active, []
 	return active, s.badReminders, nil
 }
 
-func (s *fakeStore) MarkReminderSent(_ context.Context, reminderID int64, localDay civil.Date) error {
+// MarkReminderSent marks the reminder. A context that has ended by then still
+// gets the mark written, and then its error, as a database can commit an
+// update whose answer the caller no longer waits for.
+func (s *fakeStore) MarkReminderSent(ctx context.Context, reminderID int64, localDay civil.Date) error {
 	s.calls = append(s.calls, "MarkReminderSent")
+	if s.onMark != nil {
+		s.onMark()
+	}
 	if s.markErr != nil {
 		return s.markErr
 	}
@@ -247,7 +256,7 @@ func (s *fakeStore) MarkReminderSent(_ context.Context, reminderID int64, localD
 			s.reminders[userID] = r
 		}
 	}
-	return nil
+	return ctx.Err()
 }
 
 // UpsertDailyReminder stores the reminder as the adapter does: turned on and

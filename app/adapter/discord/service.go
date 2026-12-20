@@ -272,8 +272,11 @@ const (
 )
 
 // APIError is a response from Discord with a status outside 2xx.
-// errors.Is matches it with usecase.ErrRecipientUnreachable when Discord
-// says the user can't be sent a direct message.
+// errors.Is matches it with usecase.ErrRateLimited for a 429, which
+// Client.Do gives back once its retries are spent or the wait wouldn't fit
+// before the deadline: the request wasn't carried out. It matches
+// usecase.ErrRecipientUnreachable when Discord says the user can't be sent a
+// direct message.
 type APIError struct {
 	Route  string // the call, with placeholders: "POST /channels/{channel}/messages"
 	Status int    // the HTTP status code
@@ -284,7 +287,10 @@ type APIError struct {
 func (e *APIError) Error() string { return "discord: " + e.Route + ": " + e.text }
 
 func (e *APIError) Unwrap() error {
-	if e.Code == codeCannotMessageUser || e.Code == codeNoMutualGuilds {
+	switch {
+	case e.Status == http.StatusTooManyRequests:
+		return usecase.ErrRateLimited
+	case e.Code == codeCannotMessageUser || e.Code == codeNoMutualGuilds:
 		return usecase.ErrRecipientUnreachable
 	}
 	return nil

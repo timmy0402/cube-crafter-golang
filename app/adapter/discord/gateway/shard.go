@@ -44,6 +44,10 @@ func (e *dialError) Unwrap() error { return e.err }
 type session struct {
 	id        string
 	resumeURL string
+	// guildsKnown is true once this session's READY filled the guild set.
+	// Until then a GUILD_CREATE can't be told apart from a join, so none is
+	// reported as one.
+	guildsKnown bool
 }
 
 func (se session) resumable() bool { return se.id != "" && se.resumeURL != "" }
@@ -200,7 +204,7 @@ func (s *shard) resetSession() {
 }
 
 func (s *shard) onReady(c *connection, r readyResponse) {
-	s.session = session{id: r.SessionID, resumeURL: r.ResumeGatewayURL}
+	s.session = session{id: r.SessionID, resumeURL: r.ResumeGatewayURL, guildsKnown: true}
 
 	s.mu.Lock()
 	clear(s.guilds)
@@ -507,7 +511,9 @@ func (c *connection) dispatch(p payloadResponse) {
 			s.log.Warn("gateway: undecodable guild event", "type", p.T, "err", err)
 			break
 		}
-		joined = s.trackGuild(p.T == "GUILD_CREATE", g)
+		// After a READY that didn't decode, the set lacks the session's guilds,
+		// and each GUILD_CREATE filling one in would look like a join.
+		joined = s.trackGuild(p.T == "GUILD_CREATE", g) && s.session.guildsKnown
 	}
 
 	s.m.deliver(Event{Shard: s.id, Seq: s.seq.Load(), Type: p.T, Data: p.D, Joined: joined})

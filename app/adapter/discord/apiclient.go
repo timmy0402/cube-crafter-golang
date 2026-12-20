@@ -50,9 +50,12 @@ func NewClient(httpClient *http.Client, token string) *Client {
 
 // Do sends req with the bot's Authorization and User-Agent headers. On a 429
 // it waits as long as Discord says and sends the request again, up to
-// maxRetries times, after which the 429 response is returned. A request with a
-// body is only sent again if req.GetBody can recreate it, which
-// http.NewRequest arranges for in-memory bodies.
+// maxRetries times, after which the 429 response is returned. A wait that
+// would outlast req's deadline isn't started: the 429 is returned at once, so
+// the caller learns it was rate limited, not that it timed out. A returned 429
+// keeps its body readable. A request with a body is only sent again if
+// req.GetBody can recreate it, which http.NewRequest arranges for in-memory
+// bodies.
 func (c *Client) Do(req *http.Request) (*http.Response, error) {
 	req.Header.Set("Authorization", "Bot "+c.token)
 	req.Header.Set("User-Agent", userAgent)
@@ -65,11 +68,17 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 		if !ok {
 			return resp, nil
 		}
-		wait := retryAfter(resp)
-		// Close before sleeping, so a wait cut short by ctx doesn't leave the
-		// body open.
+		// The body says how long to wait, and stays readable in case the 429
+		// is returned. Closed before sleeping, so a wait cut short by ctx
+		// doesn't leave the connection's body open.
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 		if err := resp.Body.Close(); err != nil {
 			return nil, err
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(body))
+		wait := retryAfter(body, resp.Header)
+		if deadline, ok := req.Context().Deadline(); ok && time.Until(deadline) < wait {
+			return resp, nil
 		}
 		if err := sleep(req.Context(), wait); err != nil {
 			return nil, err
@@ -95,18 +104,17 @@ func resendable(req *http.Request) (*http.Request, bool) {
 	return next, true
 }
 
-// retryAfter reads how long a 429 response says to wait: retry_after from the
-// JSON body, or the Retry-After header for a 429 from Cloudflare, which has no
-// JSON body. It consumes the body.
-func retryAfter(resp *http.Response) time.Duration {
-	var body struct {
+// retryAfter reads how long a 429 says to wait: retry_after from its JSON
+// body, or the Retry-After header for a 429 from Cloudflare, which has no JSON
+// body.
+func retryAfter(body []byte, header http.Header) time.Duration {
+	var b struct {
 		RetryAfter float64 `json:"retry_after"`
 	}
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-	if json.Unmarshal(data, &body) == nil && body.RetryAfter > 0 {
-		return time.Duration(body.RetryAfter * float64(time.Second))
+	if json.Unmarshal(body, &b) == nil && b.RetryAfter > 0 {
+		return time.Duration(b.RetryAfter * float64(time.Second))
 	}
-	if after, ok := parseSeconds(resp.Header.Get("Retry-After")); ok {
+	if after, ok := parseSeconds(header.Get("Retry-After")); ok {
 		return after
 	}
 	return fallbackRetryAfter

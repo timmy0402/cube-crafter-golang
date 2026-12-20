@@ -1,6 +1,7 @@
 package discord
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -376,6 +377,22 @@ func TestServiceSendDMRefused(t *testing.T) {
 				t.Fatalf("SendDM = %v, want an *APIError: 403 on the message route", err)
 			}
 		})
+	}
+}
+
+// A direct message refused with a 429 whose wait won't fit in the caller's
+// time comes back at once, matching usecase.ErrRateLimited: nothing was sent.
+func TestServiceSendDMRateLimited(t *testing.T) {
+	srv, requests := dmServer(t, http.StatusTooManyRequests, `{"message": "You are being rate limited.", "retry_after": 60, "global": false}`)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	err := NewService(testClient(t, srv, "t")).SendDM(ctx, 500, MessageRequest{Content: "hello"})
+	if !errors.Is(err, usecase.ErrRateLimited) || errors.Is(err, usecase.ErrRecipientUnreachable) {
+		t.Fatalf("SendDM = %v, want it to match ErrRateLimited only", err)
+	}
+	if n := len(requests()); n != 2 {
+		t.Fatalf("%d requests, want 2: the DM channel, then one message attempt", n)
 	}
 }
 

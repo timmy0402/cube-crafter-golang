@@ -34,9 +34,13 @@ func remindersJob(uc Reminders, log *slog.Logger) scheduler.Job {
 			for _, err := range res.Failed {
 				log.Warn("job: reminder failed", "err", err)
 			}
+			if res.Halted != nil {
+				log.Warn("job: reminders stopped early, the rest wait for the next check", "err", res.Halted)
+			}
 			if res.Due > 0 {
 				log.Info("job: reminders checked", "due", res.Due, "sent", res.Sent,
-					"already_played", res.AlreadyPlayed, "unreachable", res.Unreachable, "failed", len(res.Failed))
+					"already_played", res.AlreadyPlayed, "unreachable", res.Unreachable,
+					"deferred", res.Deferred, "failed", len(res.Failed))
 			}
 			return nil
 		},

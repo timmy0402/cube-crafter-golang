@@ -207,6 +207,38 @@ func TestDoReturns429AfterMaxRetries(t *testing.T) {
 	}
 }
 
+// A wait that would outlast the request's deadline isn't started: the 429
+// comes back at once, after one attempt, with its body readable.
+func TestDoReturns429WhenWaitOutlastsDeadline(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"message": "You are being rate limited.", "retry_after": 60, "global": false}`))
+	}))
+	defer srv.Close()
+	c := testClient(t, srv, "t")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	resp, err := c.GetGatewayBot(ctx)
+	if err != nil {
+		t.Fatalf("GetGatewayBot = %v, want the 429", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests || calls.Load() != 1 {
+		t.Fatalf("got %d after %d attempts, want 429 after 1", resp.StatusCode, calls.Load())
+	}
+	if waited := time.Since(start); waited > 5*time.Second {
+		t.Fatalf("returned after %v, want at once", waited)
+	}
+	if body, _ := io.ReadAll(resp.Body); !strings.Contains(string(body), "retry_after") {
+		t.Fatalf("429 body = %q, want it still readable", body)
+	}
+}
+
+// With no deadline, a wait still ends when the context is cancelled.
 func TestDoStopsWaitingWhenContextEnds(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)
@@ -215,10 +247,11 @@ func TestDoStopsWaitingWhenContextEnds(t *testing.T) {
 	defer srv.Close()
 	c := testClient(t, srv, "t")
 
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if _, err := c.GetGatewayBot(ctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("GetGatewayBot = %v, want the wait cut short by the deadline", err)
+	time.AfterFunc(50*time.Millisecond, cancel)
+	if _, err := c.GetGatewayBot(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("GetGatewayBot = %v, want the wait cut short by the cancel", err)
 	}
 }
 
