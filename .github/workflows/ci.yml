@@ -173,8 +173,21 @@ jobs:
             fi
           done
           install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/deploy_key
+          # The key is rebuilt from its base64 body, rewrapped at 70 columns.
+          # Copying it out of a web terminal can add spaces or carriage
+          # returns, or join its lines, and ssh then refuses the file ("error
+          # in libcrypto").
+          begin='-----BEGIN OPENSSH PRIVATE KEY-----'
+          end='-----END OPENSSH PRIVATE KEY-----'
+          body=$(printf '%s' "$SSH_KEY" | sed -e "s/$begin//" -e "s/$end//" | tr -d ' \t\r\n')
+          printf '%s\n' "$begin" "$(fold -w 70 <<<"$body")" "$end" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
+          if ! ssh-keygen -y -P '' -f ~/.ssh/deploy_key > ~/.ssh/deploy_key.pub; then
+            echo "LIGHTSAIL_SSH_KEY isn't a usable OpenSSH private key: paste the whole of the key file, BEGIN and END lines included."
+            exit 1
+          fi
+          # Compare with `ssh-keygen -lf ~/.ssh/authorized_keys` on the instance.
+          echo "Deploy key: $(ssh-keygen -lf ~/.ssh/deploy_key.pub)"
           printf '%s %s\n' "$LIGHTSAIL_HOST" "$HOST_KEY" | tr -d '\r' > ~/.ssh/known_hosts
           cat > ~/.ssh/config <<EOF
           Host lightsail
