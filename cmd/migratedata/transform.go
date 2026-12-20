@@ -63,8 +63,8 @@ type (
 	}
 	srcCommandLog struct {
 		LogID       int64
-		CommandName string
-		UserTime    time.Time // DATE
+		CommandName *string
+		UseTime     *time.Time // DATE
 	}
 	srcCommandTrack struct {
 		CommandName string
@@ -254,8 +254,18 @@ func dailyReminderRow(r srcDailyReminder) ([]any, error) {
 }
 
 func commandLogRow(r srcCommandLog) ([]any, error) {
+	fail := func(err error) ([]any, error) {
+		return nil, &problem{"CommandLog", fmt.Sprintf("LogID %d", r.LogID), err}
+	}
+	// Both columns allow NULL in the source; both targets are NOT NULL.
+	if r.CommandName == nil {
+		return fail(errors.New("CommandName is NULL"))
+	}
+	if r.UseTime == nil {
+		return fail(errors.New("UseTime is NULL"))
+	}
 	// The old column is a DATE, so every use is recorded at midnight UTC.
-	return []any{r.LogID, r.CommandName, asUTC(r.UserTime)}, nil
+	return []any{r.LogID, *r.CommandName, asUTC(*r.UseTime)}, nil
 }
 
 func commandTrackRow(r srcCommandTrack) ([]any, error) {

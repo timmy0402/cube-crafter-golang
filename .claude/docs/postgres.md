@@ -117,12 +117,12 @@ A one-shot binary, the only code importing `github.com/microsoft/go-mssqldb`. Th
 | `SolveStatus` NULL | `penalty` | `Completed`. Any other unknown string is refused. |
 | `UserStats` bests | `best_*_cs` | Parsed exactly; already include the +2, like `Effective`. Copied as stored. |
 | `CommandTrack.UsageMonth` `MM-yyyy` | `usage_month` | `yyyy-MM`. |
-| `CommandLog.UserTime` `DATE` | `used_at` | Midnight UTC. |
+| `CommandLog.UseTime` `DATE` | `used_at` | Midnight UTC. Production's column is `UseTime` (the Python repo's `sql_tables/CommandLog.sql` says `UserTime`), and it and `CommandName` allow NULL: a NULL in either is refused. |
 | Every `DATETIME`/`DATE` | `timestamptz`/`date` | Wall clock read as UTC. |
 | `DailyReminders` | as is | Refused if `ParseSchedule` refuses it: the bot could never fire it. |
 | `SolveTimes` DNF that was a `+2` | `raw_cs` | Keeps its 2 s: the row can't be told from any other DNF. Accepted (14.10): the bot shows the same time as before, and a DNF's time counts nowhere. |
 
-Refused rows (`check` lists all, `copy` stops at the first): `UserID` NULL in `SolveTimes` or `DailySolves`; an unknown status or puzzle; a `+2` under 2.00 s; a reminder time or zone that doesn't parse; a month not in `MM-yyyy`.
+Refused rows (`check` lists all, `copy` stops at the first): `UserID` NULL in `SolveTimes` or `DailySolves`; `CommandName` or `UseTime` NULL in `CommandLog`; an unknown status or puzzle; a `+2` under 2.00 s; a reminder time or zone that doesn't parse; a month not in `MM-yyyy`.
 
 Duplicates (`check` lists them as `skipped:`, `copy` skips each with a warning): a second scramble for a date, or a second daily entry by a user on a day. The new unique keys would refuse them, and the old tables have none. The row with the lowest id is kept (14.9): the first entry is the attempt the one-per-day rule allowed, and the old bot's reads (no `ORDER BY`, through an index that orders equal keys by id) almost certainly showed the lowest id. The source reads every table `ORDER BY` its id, so the trackers in `tables.go` see the lowest first. A skipped row is a `*duplicate`, which embeds `problem` but doesn't match `isProblem`.
 

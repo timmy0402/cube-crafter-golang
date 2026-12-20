@@ -142,10 +142,10 @@ func (s *sqlServer) DailyReminders(ctx context.Context) iter.Seq2[srcDailyRemind
 
 func (s *sqlServer) CommandLogs(ctx context.Context) iter.Seq2[srcCommandLog, error] {
 	return s.rows(ctx, `
-		SELECT LogID, CommandName, UserTime
+		SELECT LogID, CommandName, UseTime
 		FROM CommandLog ORDER BY LogID`,
 		func(r *sql.Rows) (cl srcCommandLog, err error) {
-			return cl, r.Scan(&cl.LogID, &cl.CommandName, &cl.UserTime)
+			return cl, r.Scan(&cl.LogID, &cl.CommandName, &cl.UseTime)
 		})
 }
 

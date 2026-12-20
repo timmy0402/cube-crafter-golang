@@ -31,6 +31,10 @@ func TestCheckProblems(t *testing.T) {
 		srcDailyReminder{ReminderID: 50, UserID: 9, ReminderTime: "9:00", Timezone: "UTC"},
 		srcDailyReminder{ReminderID: 51, UserID: 9, ReminderTime: "09:00", Timezone: "Mars/Olympus_Mons"},
 	)
+	src.commandLogs = append(src.commandLogs,
+		srcCommandLog{LogID: 60, CommandName: nil, UseTime: new(day)},
+		srcCommandLog{LogID: 61, CommandName: new("time"), UseTime: nil},
+	)
 	src.commandTracks = append(src.commandTracks,
 		srcCommandTrack{CommandName: "time", UsageMonth: "2026-12", UsageCount: 1})
 
@@ -39,8 +43,8 @@ func TestCheckProblems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if problems != 7 {
-		t.Errorf("check found %d problems, want 7\n%s", problems, out.String())
+	if problems != 9 {
+		t.Errorf("check found %d problems, want 9\n%s", problems, out.String())
 	}
 	for _, want := range []string{
 		"SolveTimes TimeID 20: UserID is NULL",
@@ -49,6 +53,8 @@ func TestCheckProblems(t *testing.T) {
 		"SolveTimes TimeID 23: puzzle: unknown puzzle",
 		"DailyReminders ReminderID 50: reminder: time must be",
 		"DailyReminders ReminderID 51: reminder: unknown IANA time zone",
+		"CommandLog LogID 60: CommandName is NULL",
+		"CommandLog LogID 61: UseTime is NULL",
 		"CommandTrack time 2026-12: month",
 	} {
 		if !strings.Contains(out.String(), want) {

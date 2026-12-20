@@ -262,7 +262,7 @@ func sampleSource() *fakeSource {
 				LastSentDate: new(day), CreatedAt: day, UpdatedAt: day},
 		},
 		commandLogs: []srcCommandLog{
-			{LogID: 7, CommandName: "scramble", UserTime: day},
+			{LogID: 7, CommandName: new("scramble"), UseTime: new(day)},
 		},
 		commandTracks: []srcCommandTrack{
 			{CommandName: "scramble", UsageMonth: "12-2026", UsageCount: 4},
