@@ -1,7 +1,9 @@
 name: CI
 
-# Checks only: nothing here deploys or pushes an image. The Go bot must not
-# deploy before cutover.
+# Every push and pull request is checked. A push to main that passes is then
+# deployed to the Lightsail instance (the deploy job, last). Until cutover that
+# instance runs the test application, with dev_guild_id set: its config.yaml
+# lives on the instance, never in GitHub.
 on:
   push:
     branches: [main]
@@ -12,9 +14,11 @@ on:
 permissions:
   contents: read
 
+# A newer commit cancels a pull request's run, but never a push's: that could
+# stop a deploy between stopping the old bot and starting the new one.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -85,8 +89,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Two tags of one image: cubecrafter:ci for the checks below, and the
+      # commit's tag, which the deploy job loads on the instance.
       - name: Build
-        run: docker build -t cubecrafter:ci .
+        run: docker build -t cubecrafter:ci -t "cubecrafter:${GITHUB_SHA}" .
 
       # No config is mounted, so the bot must start and then stop at "load
       # config". That proves the static binary runs on the distroless base.
@@ -111,3 +117,81 @@ jobs:
           fi
           echo "$out"
           grep -q 'usage:' <<<"$out"
+
+      # Only a push to main deploys, so only then is the image kept, for the
+      # deploy job. It is the image the two checks above just ran.
+      - name: Save image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash # pipefail: a failed docker save must not upload an empty file
+        run: docker save "cubecrafter:${GITHUB_SHA}" | gzip > image.tar.gz
+
+      - name: Upload image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: image
+          path: image.tar.gz
+          retention-days: 1
+          compression-level: 0 # already gzipped
+
+  deploy:
+    name: Deploy to Lightsail
+    needs: [test, image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The secrets below belong to this environment, so only this job can read
+    # them.
+    environment: shadow
+    # One deploy at a time, and a deploy is never cancelled: a newer one waits.
+    concurrency:
+      group: deploy-shadow
+      cancel-in-progress: false
+    env:
+      LIGHTSAIL_HOST: ${{ secrets.LIGHTSAIL_HOST }}
+      LIGHTSAIL_USER: ${{ secrets.LIGHTSAIL_USER }}
+    steps:
+      - uses: actions/checkout@v7 # for deploy/lightsail/deploy.sh
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: image
+
+      # The host key is pinned from the instance's own
+      # /etc/ssh/ssh_host_ed25519_key.pub, so a different server is refused
+      # before the key is offered.
+      - name: Set up SSH
+        shell: bash # pipefail, and ${!name} below
+        env:
+          SSH_KEY: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          HOST_KEY: ${{ secrets.LIGHTSAIL_HOST_KEY }}
+        run: |
+          for name in LIGHTSAIL_HOST LIGHTSAIL_USER SSH_KEY HOST_KEY; do
+            if [ -z "${!name}" ]; then
+              echo "A secret of the shadow environment is empty (${name})."
+              exit 1
+            fi
+          done
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s %s\n' "$LIGHTSAIL_HOST" "$HOST_KEY" | tr -d '\r' > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host lightsail
+            HostName $LIGHTSAIL_HOST
+            User $LIGHTSAIL_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+            ConnectTimeout 15
+            ServerAliveInterval 15
+          EOF
+
+      - name: Send image
+        run: ssh lightsail 'gunzip | docker load' < image.tar.gz
+
+      # Migrates, stops the running bot, starts this commit's image and waits
+      # for it to connect to Discord (deploy/lightsail/deploy.sh).
+      - name: Deploy
+        run: ssh lightsail bash -s -- "$GITHUB_SHA" < deploy/lightsail/deploy.sh

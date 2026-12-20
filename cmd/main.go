@@ -31,8 +31,9 @@ import (
 	"cubecrafter/app/usecase"
 )
 
-// Shutdown timing. Azure Container Apps kills the container 30 s after it
-// sends SIGTERM.
+// Shutdown timing. The whole shutdown takes at most 30 s; the deploy stops the
+// container with a 35 s timeout before Docker kills it
+// (deploy/lightsail/deploy.sh).
 const (
 	// shutdownGrace is how long commands still running get to finish after
 	// the signal. The gateway then closes each shard, which can take up to its

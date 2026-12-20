@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Deploys one image of the bot on the Lightsail instance. CI runs it over SSH,
+# after `docker load` has put cubecrafter:<tag> on the instance:
+#
+#   ssh <instance> bash -s -- <tag> < deploy/lightsail/deploy.sh
+#
+# The bot's config.yaml lives only on the instance, in CONFIG_DIR. The script
+# migrates the database, stops the running bot, starts the new image, waits
+# for it to connect to Discord, and keeps the newest KEEP_IMAGES images for a
+# rollback by hand. Exactly one bot container runs at a time: two would open
+# two gateway sessions and answer every interaction twice.
+set -euo pipefail
+
+readonly IMAGE=cubecrafter
+readonly CONTAINER=cubecrafter
+readonly CONFIG_DIR=/etc/cubecrafter
+# The Docker network the bot shares with its PostgreSQL container, which
+# config.yaml names as postgres.host. The database publishes no port, so only
+# containers on this network reach it.
+readonly NETWORK=cubecrafter
+# The bot needs up to 30 s to stop: 20 s for commands still running
+# (shutdownGrace in cmd/main.go), then up to 10 s to close the gateway. Docker's
+# default of 10 s would kill it in the middle of that.
+readonly STOP_TIMEOUT=35
+# How long the new bot gets to log READY_LINE.
+readonly READY_TIMEOUT=90
+readonly READY_LINE='gateway: all shards ready'
+readonly KEEP_IMAGES=5
+
+tag=${1:?usage: deploy.sh <image tag>}
+image="$IMAGE:$tag"
+
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+	echo "image $image isn't on this instance: docker load it first" >&2
+	exit 1
+fi
+# Only checked for existence: the file is readable by the container's user
+# (uid 65532), not necessarily by the one running this script.
+if [[ ! -e "$CONFIG_DIR/config.yaml" ]]; then
+	echo "$CONFIG_DIR/config.yaml is missing" >&2
+	exit 1
+fi
+if ! docker network inspect "$NETWORK" >/dev/null 2>&1; then
+	echo "Docker network $NETWORK is missing: create it, and the database container on it, first" >&2
+	exit 1
+fi
+
+# 1. Migrate with the new image while the old bot still runs, so a failed
+# migration leaves the old bot answering.
+echo "== migrate up ($image)"
+docker run --rm --name "$CONTAINER-migrate" \
+	--network "$NETWORK" \
+	-v "$CONFIG_DIR:/config:ro" \
+	--entrypoint /usr/local/bin/migrate \
+	"$image" up
+
+# 2. Stop the running bot, with its full shutdown time. Its exit code and last
+# lines show whether it stopped cleanly (0, "gateway: shutting down") or was
+# killed (137).
+if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
+	echo "== stopping the running bot"
+	docker stop -t "$STOP_TIMEOUT" "$CONTAINER" >/dev/null
+	code=$(docker container inspect --format '{{.State.ExitCode}}' "$CONTAINER")
+	echo "exit code: $code"
+	if [[ "$code" == 137 ]]; then
+		echo "warning: the bot was killed, not stopped: it didn't exit within ${STOP_TIMEOUT}s" >&2
+	fi
+	echo "last log lines:"
+	docker logs --tail 20 "$CONTAINER" 2>&1
+	docker rm "$CONTAINER" >/dev/null
+fi
+
+# 3. Start the new image. The restart policy brings it back after a crash or a
+# reboot; the log options cap the logs at 250 MB.
+echo "== starting $image"
+docker run -d --name "$CONTAINER" \
+	--network "$NETWORK" \
+	--restart unless-stopped \
+	--stop-timeout "$STOP_TIMEOUT" \
+	--log-driver json-file --log-opt max-size=50m --log-opt max-file=5 \
+	-v "$CONFIG_DIR:/config:ro" \
+	"$image" >/dev/null
+
+# 4. Wait until it has connected to Discord. A restart means it exited (a bad
+# config, say), so there is no point waiting longer. The logs are read into a
+# variable first: piped into grep -q, docker logs could die of SIGPIPE and,
+# with pipefail, turn a match into a failure.
+deadline=$((SECONDS + READY_TIMEOUT))
+while true; do
+	logs=$(docker logs "$CONTAINER" 2>&1)
+	if grep -qF "$READY_LINE" <<<"$logs"; then
+		break
+	fi
+	restarts=$(docker container inspect --format '{{.RestartCount}}' "$CONTAINER")
+	if ((restarts > 0)) || ((SECONDS >= deadline)); then
+		echo "the bot didn't log \"$READY_LINE\" (restarts: $restarts); its logs:" >&2
+		tail -n 100 <<<"$logs" >&2
+		exit 1
+	fi
+	sleep 2
+done
+echo "== $image is running"
+docker ps --filter "name=^${CONTAINER}\$" --format '{{.Names}} {{.Image}} {{.Status}}'
+
+# 5. Keep the newest KEEP_IMAGES images. An image a container still uses can't
+# be removed, so failures are ignored.
+docker image ls "$IMAGE" --format '{{.CreatedAt}}	{{.Repository}}:{{.Tag}}' |
+	sort -r | cut -f2 | tail -n +"$((KEEP_IMAGES + 1))" |
+	while read -r old; do
+		if [[ "$old" != "$image" ]]; then
+			docker image rm "$old" >/dev/null 2>&1 || true
+		fi
+	done
