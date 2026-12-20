@@ -61,6 +61,26 @@ func TestNew(t *testing.T) {
 	}
 }
 
+// Len counts the timers stored, whatever their state, and drops one that is
+// removed.
+func TestStoreLen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := NewStore(IdleTimeout, nil)
+		if n := s.Len(); n != 0 {
+			t.Fatalf("Len of a new store = %d, want 0", n)
+		}
+		reviewTimer(t, s, time.Second)
+		ready := newTimer(s)
+		if n := s.Len(); n != 2 {
+			t.Fatalf("Len = %d, want 2", n)
+		}
+		mustClick(t)(s.Cancel(ready.ID, click("cancel")))
+		if n := s.Len(); n != 1 {
+			t.Fatalf("Len after a Cancel = %d, want 1", n)
+		}
+	})
+}
+
 // A whole run: Start, Stop, +2, +2 again, DNF, then Confirm, as the done-when
 // of phase 5 lists it.
 func TestTimerPath(t *testing.T) {

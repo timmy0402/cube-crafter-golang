@@ -132,6 +132,13 @@ func (s *Store) Get(id string) (Timer, bool) {
 	return e.t, true
 }
 
+// Len returns how many timers are stored, in any state.
+func (s *Store) Len() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.timers)
+}
+
 // Start starts timing: Ready → Running.
 func (s *Store) Start(id string, c Click) (Timer, error) {
 	return s.click(id, c, false, func(t *Timer) error {

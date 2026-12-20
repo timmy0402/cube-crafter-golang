@@ -184,7 +184,15 @@ func run(logger *slog.Logger) error {
 		Gateway:       gw,
 		TopGG:         topggStats,
 		BotList:       botlistStats,
-		Log:           logger,
+		Pool: func() job.PoolStats {
+			s := pool.Stat()
+			return job.PoolStats{
+				Total: s.TotalConns(), Acquired: s.AcquiredConns(), Idle: s.IdleConns(), Max: s.MaxConns(),
+				Waits: s.EmptyAcquireCount(), WaitTime: s.EmptyAcquireWaitTime(),
+			}
+		},
+		Timers: timers,
+		Log:    logger,
 	})...)
 
 	err = gw.Run(ctx)

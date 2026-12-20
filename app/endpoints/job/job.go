@@ -20,7 +20,11 @@ type Deps struct {
 	// TopGG and BotList post the server count to each bot list. A nil one
 	// isn't posted to: only production has them.
 	TopGG, BotList StatsPoster
-	Log            *slog.Logger
+	// Pool reads the database pool's numbers, and Timers counts the timers,
+	// for the runtime job's log line.
+	Pool   func() PoolStats
+	Timers Timers
+	Log    *slog.Logger
 }
 
 // DailyScramble writes today's daily challenge. *usecase.GenerateDailyScramble
@@ -55,6 +59,7 @@ func All(d Deps) []scheduler.Job {
 		dailyScrambleJob(d.DailyScramble, d.Log),
 		remindersJob(d.Reminders, d.Log),
 		presenceJob(d.Gateway),
+		runtimeJob(d.Pool, d.Timers, d.Gateway, d.Log),
 	}
 	if d.TopGG != nil {
 		jobs = append(jobs, statsJob("topgg", d.TopGG, d.Gateway, d.Log))

@@ -20,6 +20,11 @@ func (f *fakeGateway) UpdatePresence(_ context.Context, p gateway.PresenceReques
 
 func (f *fakeGateway) GuildCount() int { return f.guilds }
 
+// fakeTimers holds a fixed number of timers.
+type fakeTimers int
+
+func (f fakeTimers) Len() int { return int(f) }
+
 // fakePoster records the server counts it posts.
 type fakePoster struct{ posted []int }
 

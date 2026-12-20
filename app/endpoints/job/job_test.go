@@ -14,9 +14,9 @@ func TestAllBotListJobs(t *testing.T) {
 		botlist   StatsPoster
 		wantNames []string
 	}{
-		{"no posters", nil, nil, []string{"daily-scramble", "reminders", "presence"}},
-		{"Top.gg only", &fakePoster{}, nil, []string{"daily-scramble", "reminders", "presence", "topgg"}},
-		{"both", &fakePoster{}, &fakePoster{}, []string{"daily-scramble", "reminders", "presence", "topgg", "botlist"}},
+		{"no posters", nil, nil, []string{"daily-scramble", "reminders", "presence", "runtime"}},
+		{"Top.gg only", &fakePoster{}, nil, []string{"daily-scramble", "reminders", "presence", "runtime", "topgg"}},
+		{"both", &fakePoster{}, &fakePoster{}, []string{"daily-scramble", "reminders", "presence", "runtime", "topgg", "botlist"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

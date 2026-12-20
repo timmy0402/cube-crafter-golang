@@ -1,6 +1,6 @@
 # Background jobs and the welcome message
 
-The bot does four things on a schedule, none started by a user: it writes the daily challenge, sends daily reminders, rotates its status, and posts its server count to two bot lists. It also posts a welcome embed when it is added to a server. Built in phase 6 (Build Plan 8, 10).
+The bot does five things on a schedule, none started by a user: it writes the daily challenge, sends daily reminders, rotates its status, logs what it holds (goroutines, memory, database connections, timers; added 2026-12-20), and posts its server count to two bot lists. It also posts a welcome embed when it is added to a server. Built in phase 6 (Build Plan 8, 10).
 
 Fixed choices: the jobs start once every shard is READY and stop at shutdown; each runs once at start, then on its schedule; runs of one job never overlap; the schedule code (`app/platform/scheduler`) knows nothing about what a job does; every user-visible string is in `embed/`.
 
@@ -17,7 +17,7 @@ References:
 | `app/usecase/generate_daily.go` | `GenerateDailyScramble`, `GenerateDailyResult{Date, Created}`. |
 | `app/usecase/dispatch_reminders.go` | `DispatchReminders`, `DispatchResult`, `remind` (one reminder), `reminderLimit` (15 s for one reminder) and `reminderSendLimit` (10 s for its message). |
 | `app/usecase/ports.go` | `Notifier` (`RemindDaily`), `ErrRecipientUnreachable`, `ErrRateLimited`. |
-| `app/endpoints/job/` | `job.go` (`Deps`, `All`, the interfaces `DailyScramble`, `Reminders`, `Gateway`, `StatsPoster`), `daily_scramble.go`, `reminders.go` (also `DMReminder`, the `Notifier`, and `DMSender`), `presence.go`, `botlists.go`. |
+| `app/endpoints/job/` | `job.go` (`Deps`, `All`, the interfaces `DailyScramble`, `Reminders`, `Gateway`, `StatsPoster`), `daily_scramble.go`, `reminders.go` (also `DMReminder`, the `Notifier`, and `DMSender`), `presence.go`, `botlists.go`, `runtime.go` (`PoolStats`, `Timers`). |
 | `app/endpoints/event/welcome.go` | `Welcome` (the `endpoints.GuildJoinHandler`), `welcomeChannel`, `MessageSender`, `BotUser`. |
 | `app/endpoints/embed/jobs.go`, `welcome.go` | `DailyReminderDM`, `Statuses(servers)`, `Welcome()`. |
 | `app/adapter/discord/` | `SendDM`, `SendMessage` and `*APIError` (`service.go`), `CreateDM`, `CreateMessage` (`apiclient.go`), `channel.go`, `guild.go` (`DecodeGuildCreate`), `permissions.go` (`ChannelPermissions`). |
@@ -44,14 +44,32 @@ type Job struct {
 - **Shutdown:** a job's context ends, its sleep returns at once, and a run in progress sees its context end. A run that fails only because of that isn't logged. `Wait` returns once every loop has stopped.
 - `StartWhen(ctx, ready, jobs...)` waits for `ready` (or for `ctx`) before starting the jobs; `Wait` covers that wait too.
 
-## The four jobs
+## The five jobs
 
 | Job | Schedule | Retry | Does |
 |---|---|---|---|
 | `daily-scramble` | at start, then 00:00 UTC | 5 min | `GenerateDailyScramble`: if today's (UTC) challenge exists, nothing, without asking the Scrambler; else a 3x3 scramble with its picture, inserted with `ON CONFLICT DO NOTHING`. Logs `job: daily scramble created` or `… already there` with the date. |
 | `reminders` | at start, then each minute | — | `DispatchReminders` (below). Logs `job: reminders checked due=… sent=… already_played=… unreachable=… failed=…` only when one was due; each failure at Warn; an unparsable stored schedule once per process. |
 | `presence` | at start, then every 15 min | — | The next of `embed.Statuses(GuildCount())` through `UpdatePresence` (op 3 on every shard): Watching "/scramble for N servers", Competing "/daily", Watching "Begging for review on https://top.gg/bot/…". Not logged. |
+| `runtime` | at start, then every 15 min | — | Logs what the bot holds (below). Never fails. Added 2026-12-20 for phase 7's 72-hour soak; it stays in production. |
 | `topgg`, `botlist` | at start, then hourly | — | `PostStats(GuildCount())`. Only in production (below). Logs `job: server count posted list=… servers=…`. |
+
+### The runtime line
+
+```
+job: runtime goroutines=… heap_mb=… sys_mb=… pool_total=… pool_acquired=… pool_idle=… pool_max=… pool_waits=… pool_wait=… timers=… guilds=…
+```
+
+| Field | Source | Read over days |
+|---|---|---|
+| `goroutines` | `runtime.NumGoroutine()` | Each interaction, timer and job adds a few for a while; a count that keeps climbing between quiet hours is a leak |
+| `heap_mb`, `sys_mb` | `runtime.ReadMemStats`: `HeapAlloc`, `Sys`, in MiB to one decimal | The heap rises and falls with the garbage collector; `sys_mb` is what the process got from the OS |
+| `pool_total`, `pool_acquired`, `pool_idle`, `pool_max` | `pgxpool.Stat`: `TotalConns`, `AcquiredConns`, `IdleConns`, `MaxConns` (10) | `pool_acquired` back at 0 when quiet; one stuck above 0 is a connection never released |
+| `pool_waits`, `pool_wait` | `EmptyAcquireCount`, `EmptyAcquireWaitTime` (cumulative since start; the wait rounded to the millisecond) | Requests that found no idle connection and waited. Growing steadily means the pool is too small for the load |
+| `timers` | `session.Store.Len()` | Every timer times out after 6 idle minutes, so this returns to 0 when nobody is using one |
+| `guilds` | `GuildCount()` | The server count, as the status shows it |
+
+`job` doesn't import pgx: `cmd/main.go` passes `Deps.Pool`, a closure over `pool.Stat()` returning `job.PoolStats`. Tests: `TestRuntimeJobLogs` (`runtime_test.go`), `TestStoreLen` (`session_test.go`).
 
 There is no guild-count job: `gateway.Manager.GuildCount()` is live (READY, GUILD_CREATE, GUILD_DELETE), and the presence and bot-list jobs read it when they run. There is no database keep-alive either: `pgxpool`'s health check does that.
 
