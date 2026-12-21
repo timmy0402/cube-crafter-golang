@@ -306,7 +306,7 @@ On every start, before the gateway connects, `cmd/main.go` sends a **bulk overwr
 - **An overwrite replaces every command of that scope.** A command missing from `All` disappears from Discord.
 - **A failure stops startup** (`register commands: …`), as an exception in the Python bot's `setup_hook` does. A 400 means a bad definition, and Discord's message is in the error.
 - **Don't register both ways on one application.** If a server has guild commands and the application also has global ones, the server shows every command twice. The test bot should always use `dev_guild_id`.
-- **Never start the bot on the production application before cutover.** The overwrite would replace the Python bot's live commands.
+- **One bot per application.** Since the cutover (2026-12-21) production runs on the Lightsail instance; a second copy on the production token would answer every interaction twice. Before the cutover this rule was "never start on the production application", because the overwrite would have replaced the Python bot's live commands.
 - **Limits from the docs:** 100 global slash commands, 25 options per command, and "200 application command creates per day, per guild".
 
 `command.All` is the single list for both registration and routing, so a registered command can't be missing a handler. `TestAllDefinitionsAreValid` checks each definition against Discord's rules: a lowercase name matching `^[-_\p{L}\p{N}]{1,32}$`, a description of 1–100 characters, type 1, and either a handler or, for a command with subcommand options, one handler per subcommand and no other.
