@@ -194,7 +194,7 @@ Requires the test bot's `config.yaml` with `dev_guild_id` set (which also keeps 
 ## Not built
 
 - **A guild joined while the bot is off, or while a shard identifies again,** gets no welcome: it arrives in READY's list (`onReady` clears and refills the set), not as a join.
-- **The daily scramble's midnight run** wasn't watched live (00:00 UTC is 18:00 in Chicago); `DailyUTC` and the retry are unit-tested.
+- **The daily scramble's midnight run** wasn't watched in the live check (00:00 UTC is 18:00 in Chicago); it was seen later in production, at 00:00:33 UTC on 2026-12-22. `DailyUTC` and the retry are unit-tested.
 
 ## Review fixes
 

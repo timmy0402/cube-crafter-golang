@@ -1,6 +1,6 @@
 # Cube Crafter Discord Bot
 
-**Note**: This is a WIP for migrating current [bot](https://github.com/timmy0402/cube-crafter) from Python to Golang
+**Note**: This is the Go rewrite of the [Python bot](https://github.com/timmy0402/cube-crafter). It has served production since December 2026.
 
 [![Servers](https://img.shields.io/badge/dynamic/json?label=Servers&query=%24.stats.guilds&url=https%3A%2F%2Fdiscordbotlist.com%2Fapi%2Fv1%2Fbots%2F1197268536918278236&color=blue&logo=discord)](https://discordbotlist.com/bots/cube-crafter)
 [![Go Version](https://img.shields.io/badge/Go-1.27.5-00ADD8?logo=go&logoColor=white)](https://go.dev/dl/)
