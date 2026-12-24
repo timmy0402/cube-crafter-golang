@@ -1,0 +1,22 @@
+# Runs one backup of the production database (backup.sh). The timer of the same
+# name starts it once a day; `systemctl start cubecrafter-backup` runs one now.
+# Installed by .github/workflows/backup.yml. Setup: .claude/docs/backup.md.
+[Unit]
+Description=Back up the Cube Crafter database to S3
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+# With Restart below: at most 3 tries an hour.
+StartLimitIntervalSec=1h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/cubecrafter-backup/backup.env
+ExecStart=/usr/local/bin/cubecrafter-backup
+# A failed run is tried again: S3 may be unreachable for a moment, or the
+# database still starting after a reboot.
+Restart=on-failure
+RestartSec=5min
+# A run takes seconds. One that hangs is stopped, which counts as a failure.
+TimeoutStartSec=10min

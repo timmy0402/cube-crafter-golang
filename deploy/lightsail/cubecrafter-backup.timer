@@ -1,0 +1,13 @@
+# Starts cubecrafter-backup.service once a day, at 03:30 UTC: well after the bot
+# writes the daily scramble at 00:00 UTC. The check on Healthchecks.io expects
+# the same time, so change both together.
+[Unit]
+Description=Daily backup of the Cube Crafter database
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 UTC
+# Run at boot if the machine was off at that time.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

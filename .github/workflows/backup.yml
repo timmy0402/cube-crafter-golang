@@ -1,0 +1,120 @@
+name: Backup
+
+# Installs the daily database backup on the Lightsail instance: the script and
+# its systemd units, from deploy/lightsail. It is separate from ci.yml, so a
+# change to the backup doesn't restart the bot. It doesn't run a backup, and it
+# touches neither the settings (/etc/cubecrafter-backup/backup.env) nor whether
+# the timer is on: both are set by hand, once (.claude/docs/backup.md).
+on:
+  push:
+    branches: [main]
+    paths:
+      - deploy/lightsail/backup.sh
+      - deploy/lightsail/cubecrafter-backup.service
+      - deploy/lightsail/cubecrafter-backup.timer
+      - .github/workflows/backup.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - deploy/lightsail/backup.sh
+      - deploy/lightsail/cubecrafter-backup.service
+      - deploy/lightsail/cubecrafter-backup.timer
+      - .github/workflows/backup.yml
+  # By hand, for a new instance: nothing changed then, so no push would run it.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Check the script and units
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: ShellCheck
+        run: shellcheck deploy/lightsail/backup.sh
+
+      # verify also checks that the command in ExecStart exists, so the script
+      # is put where the service expects it.
+      - name: Units
+        run: |
+          sudo install -m 0755 deploy/lightsail/backup.sh /usr/local/bin/cubecrafter-backup
+          systemd-analyze verify deploy/lightsail/cubecrafter-backup.service deploy/lightsail/cubecrafter-backup.timer
+
+  install:
+    name: Install on Lightsail
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The secrets below belong to this environment, whose required reviewer
+    # approves each run.
+    environment: shadow
+    env:
+      LIGHTSAIL_HOST: ${{ secrets.LIGHTSAIL_HOST }}
+      LIGHTSAIL_USER: ${{ secrets.LIGHTSAIL_USER }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # The same as in ci.yml's deploy job, which says why the key is rebuilt
+      # and the host key pinned. Change both together.
+      - name: Set up SSH
+        shell: bash # pipefail, and ${!name} below
+        env:
+          SSH_KEY: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          HOST_KEY: ${{ secrets.LIGHTSAIL_HOST_KEY }}
+        run: |
+          for name in LIGHTSAIL_HOST LIGHTSAIL_USER SSH_KEY HOST_KEY; do
+            if [ -z "${!name}" ]; then
+              echo "A secret of the shadow environment is empty (${name})."
+              exit 1
+            fi
+          done
+          install -m 700 -d ~/.ssh
+          begin='-----BEGIN OPENSSH PRIVATE KEY-----'
+          end='-----END OPENSSH PRIVATE KEY-----'
+          body=$(printf '%s' "$SSH_KEY" | sed -e "s/$begin//" -e "s/$end//" | tr -d ' \t\r\n')
+          printf '%s\n' "$begin" "$(fold -w 70 <<<"$body")" "$end" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          if ! ssh-keygen -y -P '' -f ~/.ssh/deploy_key > ~/.ssh/deploy_key.pub; then
+            echo "LIGHTSAIL_SSH_KEY isn't a usable OpenSSH private key: paste the whole of the key file, BEGIN and END lines included."
+            exit 1
+          fi
+          printf '%s %s\n' "$LIGHTSAIL_HOST" "$HOST_KEY" | tr -d '\r' > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host lightsail
+            HostName $LIGHTSAIL_HOST
+            User $LIGHTSAIL_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+            ConnectTimeout 15
+            ServerAliveInterval 15
+          EOF
+
+      # A backup that is running keeps the old script: install puts a new file
+      # in its place. try-restart makes a timer that is on follow a changed
+      # schedule, and leaves one that is off alone.
+      - name: Install
+        shell: bash # pipefail: a failed tar must not pass
+        run: |
+          tar -C deploy/lightsail -cf - backup.sh cubecrafter-backup.service cubecrafter-backup.timer |
+            ssh lightsail '
+              set -eu
+              dir=$(mktemp -d)
+              trap "rm -rf \"$dir\"" EXIT
+              tar -xf - -C "$dir"
+              sudo -n install -m 0755 "$dir/backup.sh" /usr/local/bin/cubecrafter-backup
+              sudo -n install -m 0644 "$dir/cubecrafter-backup.service" "$dir/cubecrafter-backup.timer" /etc/systemd/system/
+              sudo -n systemctl daemon-reload
+              sudo -n systemctl try-restart cubecrafter-backup.timer
+              echo "installed; the timer is $(systemctl is-enabled cubecrafter-backup.timer || true)"
+            '
