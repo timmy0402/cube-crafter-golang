@@ -11,6 +11,9 @@
 # Discord, and keeps the newest KEEP_IMAGES images for a rollback by hand.
 # Exactly one bot container runs at a time: two would open two gateway sessions
 # and answer every interaction twice.
+#
+# CI's log is public, and the bot's log lines name users and servers. So this
+# script never prints them: it says where to read them on the instance.
 set -euo pipefail
 
 readonly IMAGE=cubecrafter
@@ -30,6 +33,10 @@ readonly STOP_TIMEOUT=35
 readonly READY_TIMEOUT=90
 readonly READY_LINE='gateway: all shards ready'
 readonly KEEP_IMAGES=5
+# Where the stopped bot's last log lines go, since its container is removed.
+# Each deploy overwrites it.
+readonly PREVIOUS_LOG=$HOME/cubecrafter-previous.log
+readonly PREVIOUS_LOG_LINES=1000
 
 tag=${1:?usage: deploy.sh <image tag>}
 image="$IMAGE:$tag"
@@ -58,9 +65,9 @@ docker run --rm --name "$CONTAINER-migrate" \
 	--entrypoint /usr/local/bin/migrate \
 	"$image" up
 
-# 2. Stop the running bot, with its full shutdown time. Its exit code and last
-# lines show whether it stopped cleanly (0, "gateway: shutting down") or was
-# killed (137).
+# 2. Stop the running bot, with its full shutdown time. Its exit code shows
+# whether it stopped cleanly (0) or was killed (137). Failing to save its log
+# doesn't stop the deploy: no bot is running at this point.
 if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
 	echo "== stopping the running bot"
 	docker stop -t "$STOP_TIMEOUT" "$CONTAINER" >/dev/null
@@ -69,8 +76,11 @@ if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
 	if [[ "$code" == 137 ]]; then
 		echo "warning: the bot was killed, not stopped: it didn't exit within ${STOP_TIMEOUT}s" >&2
 	fi
-	echo "last log lines:"
-	docker logs --tail 20 "$CONTAINER" 2>&1
+	if (umask 077 && docker logs --tail "$PREVIOUS_LOG_LINES" "$CONTAINER" >"$PREVIOUS_LOG" 2>&1); then
+		echo "its last log lines are in $PREVIOUS_LOG on the instance"
+	else
+		echo "warning: its last log lines couldn't be saved to $PREVIOUS_LOG" >&2
+	fi
 	docker rm "$CONTAINER" >/dev/null
 fi
 
@@ -97,8 +107,7 @@ while true; do
 	fi
 	restarts=$(docker container inspect --format '{{.RestartCount}}' "$CONTAINER")
 	if ((restarts > 0)) || ((SECONDS >= deadline)); then
-		echo "the bot didn't log \"$READY_LINE\" (restarts: $restarts); its logs:" >&2
-		tail -n 100 <<<"$logs" >&2
+		echo "the bot didn't log \"$READY_LINE\" (restarts: $restarts). On the instance, see: docker logs --tail 100 $CONTAINER" >&2
 		exit 1
 	fi
 	sleep 2
