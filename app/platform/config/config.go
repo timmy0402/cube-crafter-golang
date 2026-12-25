@@ -1,16 +1,24 @@
+// Package config reads the settings of the bot and its tools: from config.yaml
+// in development, and from AWS Secrets Manager in production (Load).
 package config
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"go.yaml.in/yaml/v4"
+
+	"cubecrafter/app/platform/secrets"
 )
 
 type Config struct {
@@ -30,7 +38,8 @@ type DiscordConfig struct {
 	DevGuildID string `yaml:"dev_guild_id"`
 }
 
-// AppID returns application_id, which the bot needs and cmd/migrate doesn't.
+// AppID returns application_id, which the bot needs and the database tools
+// don't.
 func (c DiscordConfig) AppID() (int64, error) {
 	if c.ApplicationID == "" {
 		return 0, errors.New("config: discord.application_id is required")
@@ -46,10 +55,12 @@ func (c DiscordConfig) DevGuild() (int64, error) {
 	return parseSnowflake("discord.dev_guild_id", c.DevGuildID)
 }
 
+// parseSnowflake leaves the value out of its error: a token pasted into the
+// wrong field would be shown.
 func parseSnowflake(field, value string) (int64, error) {
 	id, err := strconv.ParseInt(value, 10, 64)
 	if err != nil || id <= 0 {
-		return 0, fmt.Errorf("config: %s %q is not a Discord ID", field, value)
+		return 0, fmt.Errorf("config: %s is not a Discord ID", field)
 	}
 	return id, nil
 }
@@ -138,6 +149,23 @@ func (c *Config) validateDatabaseConfig() error {
 	return nil
 }
 
+// validateBotConfig reports the first setting that would stop the bot at its
+// start: a missing token, an ID that isn't one, or an s3 section filled in only
+// partly.
+func (c *Config) validateBotConfig() error {
+	if c.Discord.Token == "" {
+		return errors.New("config: discord.token is required")
+	}
+	if _, err := c.Discord.AppID(); err != nil {
+		return err
+	}
+	if _, err := c.Discord.DevGuild(); err != nil {
+		return err
+	}
+	_, err := c.S3.Enabled()
+	return err
+}
+
 // S3Config is the bucket the /oll and /pll pictures are read from, at
 // startup. An empty section turns the pictures off, and the commands show
 // text only.
@@ -152,8 +180,8 @@ type S3Config struct {
 
 // Enabled reports whether the section is filled in. It fails when the section
 // is only partly filled in, naming the first missing key: such a typo would
-// otherwise turn the pictures off without a word. Only the bot calls it, so
-// cmd/migrate runs whatever the section holds.
+// otherwise turn the pictures off without a word. With config.yaml only the bot
+// calls it, so cmd/migrate runs whatever the section holds.
 func (c S3Config) Enabled() (bool, error) {
 	if c == (S3Config{}) {
 		return false, nil
@@ -180,31 +208,108 @@ type BotlistConfig struct {
 	Token string `yaml:"token"`
 }
 
+// secretIDEnv is the environment variable that switches Load to Secrets
+// Manager. It holds the name or the ARN of the secret.
+const secretIDEnv = "CONFIG_SECRET_ID"
+
+// secretTimeout bounds the call to Secrets Manager.
+const secretTimeout = 10 * time.Second
+
+// Load returns the settings. With CONFIG_SECRET_ID set, as in production, they
+// come from that secret in AWS Secrets Manager, which holds the same YAML as
+// config.yaml, read with AWS_REGION, AWS_ACCESS_KEY_ID and
+// AWS_SECRET_ACCESS_KEY. Otherwise they come from config.yaml (ReadConfig).
+//
+// A secret that can't be read is an error, never a reason to read the file: a
+// file left behind could start the bot with old settings.
+//
+// The secret must hold everything the bot needs, whichever command reads it.
+// The deploy runs cmd/migrate before it stops the running bot, so a mistake in
+// the secret fails there, while that bot still answers.
+func Load(ctx context.Context, logger *slog.Logger) (*Config, error) {
+	return load(ctx, logger, fetchSecret)
+}
+
+// load is Load with the call to Secrets Manager as a parameter, for tests.
+func load(ctx context.Context, logger *slog.Logger, fetch func(context.Context, secrets.Config, string) (string, error)) (*Config, error) {
+	id := os.Getenv(secretIDEnv)
+	if id == "" {
+		cfg, err := ReadConfig()
+		if err != nil {
+			return nil, err
+		}
+		logger.Info("config loaded", "source", "config.yaml")
+		return cfg, nil
+	}
+
+	var key secrets.Config
+	for _, v := range []struct {
+		name string
+		dst  *string
+	}{
+		{"AWS_REGION", &key.Region},
+		{"AWS_ACCESS_KEY_ID", &key.AccessKeyID},
+		{"AWS_SECRET_ACCESS_KEY", &key.SecretAccessKey},
+	} {
+		if *v.dst = os.Getenv(v.name); *v.dst == "" {
+			return nil, fmt.Errorf("config: %s is required when %s is set", v.name, secretIDEnv)
+		}
+	}
+	text, err := fetch(ctx, key, id)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := parse([]byte(text))
+	if err != nil {
+		return nil, fmt.Errorf("secret %s: %w", id, err)
+	}
+	if err := cfg.validateBotConfig(); err != nil {
+		return nil, fmt.Errorf("secret %s: %w", id, err)
+	}
+	logger.Info("config loaded", "source", "secrets manager", "secret", id)
+	return cfg, nil
+}
+
+func fetchSecret(ctx context.Context, key secrets.Config, id string) (string, error) {
+	client, err := secrets.NewClient(&http.Client{Timeout: secretTimeout}, key)
+	if err != nil {
+		return "", err
+	}
+	return client.GetSecretString(ctx, id)
+}
+
+// ReadConfig returns the settings in config.yaml in the working directory.
 func ReadConfig() (*Config, error) {
 	workingDir, err := os.Getwd()
 	if err != nil {
 		return nil, err
 	}
+	data, err := os.ReadFile(filepath.Join(workingDir, "config.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	return parse(data)
+}
 
-	path := filepath.Join(workingDir, "config.yaml")
-
+// parse decodes the YAML in data and checks the database fields, which every
+// command needs.
+func parse(data []byte) (*Config, error) {
 	var config Config
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return nil, err
-	}
-
-	fileData, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-
-	err = yaml.Unmarshal(fileData, &config)
-	if err != nil {
-		return nil, err
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, hideText(err)
 	}
 	if err := config.validateDatabaseConfig(); err != nil {
 		return nil, err
 	}
-
 	return &config, nil
+}
+
+// hideText replaces an error of the YAML library with one that only names the
+// line. The library quotes the text it stopped at, which can be a password or a
+// token, and the deploy prints this error in GitHub's log.
+func hideText(err error) error {
+	if e, ok := errors.AsType[*yaml.LoadError](err); ok && e.Mark.Line > 0 {
+		return fmt.Errorf("config: not usable YAML, line %d", e.Mark.Line)
+	}
+	return errors.New("config: not usable YAML")
 }

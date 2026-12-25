@@ -1,8 +1,6 @@
-package storage
+package sigv4
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"net/http"
 	"testing"
 	"time"
@@ -18,10 +16,10 @@ func TestSignGetVanilla(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := credentials{accessKeyID: "AKIDEXAMPLE", secretAccessKey: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"}
+	c := Credentials{AccessKeyID: "AKIDEXAMPLE", SecretAccessKey: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"}
 	at := time.Date(2015, 8, 30, 12, 36, 0, 0, time.UTC)
 
-	s := sign(req, c, "us-east-1", "service", emptyPayloadHash, at)
+	s := sign(req, c, "us-east-1", "service", EmptyPayloadHash, at)
 
 	wantCanonical := "GET\n" +
 		"/\n" +
@@ -63,20 +61,19 @@ func TestSignUsesUTC(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := time.Date(2015, 8, 30, 7, 36, 0, 0, time.FixedZone("UTC-5", -5*3600))
-	s := sign(req, credentials{"AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"}, "us-east-1", "service", emptyPayloadHash, at)
+	s := sign(req, Credentials{"AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"}, "us-east-1", "service", EmptyPayloadHash, at)
 	if s.value != "5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31" {
 		t.Errorf("signature = %s, want get-vanilla's", s.value)
 	}
 }
 
 func TestEmptyPayloadHash(t *testing.T) {
-	sum := sha256.Sum256(nil)
-	if got := hex.EncodeToString(sum[:]); got != emptyPayloadHash {
-		t.Errorf("SHA-256 of nothing = %s, emptyPayloadHash = %s", got, emptyPayloadHash)
+	if got := PayloadHash(nil); got != EmptyPayloadHash {
+		t.Errorf("PayloadHash(nil) = %s, EmptyPayloadHash = %s", got, EmptyPayloadHash)
 	}
 }
 
-func TestURIEncodePath(t *testing.T) {
+func TestEncodePath(t *testing.T) {
 	tests := []struct{ in, want string }{
 		{"", "/"},
 		{"/", "/"},
@@ -86,8 +83,8 @@ func TestURIEncodePath(t *testing.T) {
 		{"/é", "/%C3%A9"},
 	}
 	for _, tt := range tests {
-		if got := uriEncodePath(tt.in); got != tt.want {
-			t.Errorf("uriEncodePath(%q) = %q, want %q", tt.in, got, tt.want)
+		if got := EncodePath(tt.in); got != tt.want {
+			t.Errorf("EncodePath(%q) = %q, want %q", tt.in, got, tt.want)
 		}
 	}
 }

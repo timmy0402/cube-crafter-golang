@@ -33,14 +33,15 @@ References:
 | `app/adapter/discord/channel.go`, `guild.go`, `permissions.go` | `ChannelType`, `OverwriteType`, the wire types `createDMRequest` and `channelResponse`; `GuildCreate` and `DecodeGuildCreate`; `Permissions` and `GuildCreate.ChannelPermissions`. See `jobs.md`, "The welcome message". |
 | `app/adapter/discord/member_cache.go` | `MemberCache` (`usecase.MemberSource`): each guild's name and member IDs, kept for 5 minutes. `GuildSource`, which `*Service` satisfies. See "Server members" below. |
 | `app/catalog/` | `catalog.go`: the OLL and PLL algorithms (`algorithms.json`, compiled in), `Set`, `Case`, `Group`, `groupCases`, `Groups`, `GroupBySlug`. `preload.go`: `Images`, `ObjectSource`, `ObjectKey`, `Preload` and its `Report`. Standard library only. See "The algorithm guides". |
-| `app/storage/` | `client.go`: `Client.GetObject`, one signed S3 GET, and `*Error`. `sigv4.go`: AWS Signature Version 4 on the standard library. Standard library only. |
-| `app/platform/config/config.go` | `DiscordConfig.AppID()` and `DevGuild()`; `S3Config.Enabled()`. |
+| `app/storage/` | `client.go`: `Client.GetObject`, one signed S3 GET, and `*Error`. |
+| `app/platform/sigv4/` | AWS Signature Version 4 on the standard library, shared by `app/storage` and `app/platform/secrets` (`config.md`). |
+| `app/platform/config/config.go` | `Load`: the settings, from the file or from AWS Secrets Manager (`config.md`). `DiscordConfig.AppID()` and `DevGuild()`; `S3Config.Enabled()`. |
 | `cmd/main.go` | The wiring: the picture preload (`algorithmImages`), registration, router, middleware, routes, the welcome handler, and the jobs (`botListPosters`; see `jobs.md`). |
 
 **Dependencies:**
 - `endpoints` imports `discord` for its types, `gateway` for `Event`, and `embed` for text.
 - `command` imports `endpoints`, `discord`, `embed`, `usecase` (for the input and result types), `domain/puzzle`, and `component` and `session` for the timer. `component` imports `endpoints`, `discord`, `embed`, `session`, `usecase` and the domain, never `command`. `session` imports only the domain. `embed` imports `discord` and the domain. `command`, `component` and `embed` also import `catalog` for `/oll` and `/pll`.
-- `catalog` and `storage` import only the standard library, and neither imports the other: `catalog.Preload` reads through its own `ObjectSource` interface, which `*storage.Client` satisfies, and `cmd/main.go` joins them.
+- `catalog` imports only the standard library, `storage` that and `platform/sigv4`, and neither imports the other: `catalog.Preload` reads through its own `ObjectSource` interface, which `*storage.Client` satisfies, and `cmd/main.go` joins them.
 - `event` imports `endpoints` (for `GuildJoinHandler`), `discord` and `embed`. `job` imports `discord`, `gateway`, `embed`, `usecase` (for the result types) and `platform/scheduler`, which imports only the standard library. Neither is imported by `command` or `component`.
 - `discord` never imports `endpoints`.
 - The router reaches Discord and the database only through interfaces: `Responder` and `CommandLogger`. The handlers reach the use cases through the interfaces in `Deps`. `cmd/main.go` is the only place that chooses `*discord.Service`, `*postgres.Client` and the `*usecase.…` types for them.
@@ -255,7 +256,7 @@ Built in phase 5, step 5.5. `/oll` and `/pll` page through the OLL and PLL algor
 
 At boot, before the commands are registered, `algorithmImages` in `cmd/main.go` reads every picture through `catalog.Preload`: 8 at a time (`preloadConcurrency`), with 15 s for all of them together (`PreloadTimeout`). The keys are `oll/{id}.png` and `pll/{id}.png`, the names the Python bot's Blob container used. After that the pictures are only read (`catalog.Images`), and no interaction touches S3. **A picture is never a reason not to start:**
 
-| `s3:` section in `config.yaml` | Result | Log |
+| `s3:` section of the config | Result | Log |
 |---|---|---|
 | Every key empty | Text only | Info `algorithm pictures off: no s3 section` |
 | Only partly filled in | **The bot doesn't start**: a typo would otherwise turn the pictures off without a word (`S3Config.Enabled`) | `config: s3.<key> is required when the s3 section is set` |
@@ -263,7 +264,7 @@ At boot, before the commands are registered, `algorithmImages` in `cmd/main.go` 
 | Filled in, and S3 fails some or all | Text only for each picture that failed | Warn `algorithm pictures loaded loaded=… missing=[…] err=…`, with every missing key and the first error |
 | Filled in, and all load | Pictures | Info `algorithm pictures loaded loaded=78 missing=[] took=…` |
 
-- **The client** (`app/storage`) is one GET signed with AWS Signature Version 4 on the standard library: the AWS SDK would add about 15 modules for one signed request. `TestSignGetVanilla` checks the signing against the `get-vanilla` case of AWS's own SigV4 test suite. An empty `endpoint` means AWS, addressed as `https://{bucket}.s3.{region}.amazonaws.com/{key}`; with one set, path-style `{endpoint}/{bucket}/{key}` for S3-compatible storage. An object over 5 MiB is refused. An error names the key, the status and S3's `<Code>`, never the secret or the signature. S3's `<Message>` isn't kept.
+- **The client** (`app/storage`) is one GET signed with AWS Signature Version 4 (`app/platform/sigv4`, on the standard library): the AWS SDK would add about 15 modules for one signed request. `TestSignGetVanilla` checks the signing against the `get-vanilla` case of AWS's own SigV4 test suite. An empty `endpoint` means AWS, addressed as `https://{bucket}.s3.{region}.amazonaws.com/{key}`; with one set, path-style `{endpoint}/{bucket}/{key}` for S3-compatible storage. An object over 5 MiB is refused. An error names the key, the status and S3's `<Code>`, never the secret or the signature. S3's `<Message>` isn't kept.
 - **The key needs only `s3:GetObject`, granted on the objects.** The policy's resource must be `arn:aws:s3:::<bucket>/*`. A policy naming only the bucket, `arn:aws:s3:::<bucket>`, matches no object, so every GET is `403 AccessDenied`: the first start on 2026-12-18 hit exactly this. Without `s3:ListBucket`, S3 also answers 403, not 404, for an object that doesn't exist, so a 403 means either "not allowed" or "not there"; granting `ListBucket` on the bucket's ARN would turn a missing file into `404 NoSuchKey`. A signing problem looks different: `SignatureDoesNotMatch` (the secret), `InvalidAccessKeyId` (the key), or a redirect or `AuthorizationHeaderMalformed` (the region).
 - **Measured on 2026-12-18:** 78 pictures in 1.33–1.42 s from the dev machine; with no `s3:` section, startup skips it entirely.
 
@@ -348,7 +349,7 @@ At Warn and Error:
 ## Testing
 
 ```sh
-go test ./app/endpoints/... ./app/adapter/discord/ ./app/platform/config/ ./app/catalog/ ./app/storage/
+go test ./app/endpoints/... ./app/adapter/discord/ ./app/platform/... ./app/catalog/ ./app/storage/
 ```
 
 | File | Covers |
@@ -366,7 +367,7 @@ go test ./app/endpoints/... ./app/adapter/discord/ ./app/platform/config/ ./app/
 | `command/algorithm_test.go` | Both definitions: `arg` optional, its choices every group by name with the slug as value. No `arg`: the "No algorithms selected" prompt with the menu and the buttons. A group (PLL Edges Only): page 1, H, with `H.png` and the user's ID in the buttons. With no pictures, OLL 21 as text with no file. An unknown slug gets the private error. |
 | `component/algorithm_test.go` | The menu opens page 1 of a group as a type 7, and lists all 15 OLL groups; Back and Next move one page, with the buttons disabled at the ends; a click from a page already left is a bare type 6; someone else's click gets the ephemeral "This view is not for you." and changes nothing; malformed IDs and unknown groups get `UnknownComponent`; a page with no picture sends an empty `attachments`, and one with a picture leaves `attachments` to the client; text only with no images; the view with no group; every custom ID within 100 characters and unique in its message. |
 | `catalog/catalog_test.go`, `preload_test.go` | 57 OLL and 21 PLL cases; every case in exactly one group with `algorithms.json`'s moves; the groups and their case order; `load` refuses a group case with no moves; `ParseSet`. `Preload`: every key read and kept, a failed key left out and reported with the first error, at most 8 reads at once, the timeout, and the zero `Images`. |
-| `storage/client_test.go`, `sigv4_test.go` | `GetObject` against an `httptest` server: the signed path sent as signed, errors with the status and S3's code (never the secret), an object over 5 MiB refused, the AWS URL from the bucket and region, `NewClient` refusing a missing field or a bad endpoint. The signature matches AWS's `get-vanilla` example; the time is signed in UTC; the empty-payload hash; path encoding. |
+| `storage/client_test.go`, `platform/sigv4/sigv4_test.go` | `GetObject` against an `httptest` server: the signed path sent as signed, errors with the status and S3's code (never the secret), an object over 5 MiB refused, the AWS URL from the bucket and region, `NewClient` refusing a missing field or a bad endpoint. The signature matches AWS's `get-vanilla` example; the time is signed in UTC; the empty-payload hash; path encoding. |
 | `command/reminder_test.go` | Three subcommands in Python's order, and their three route keys; `set` answers with `TimezonePicker()`; `show` (none, on, off, a failure with its error) and `disable` (none, turned off, a failure with its error) in Python's words, ephemeral, for the user who asked. |
 | `command/leaderboard_test.go` | After a deferral, the embed with the server's name and the times, for the interaction's guild; no entries is a public text in the edit; in a DM, an ephemeral `GuildOnly` **with no deferral** and no use case call; a use case error edits in the public `CommandFailed`. |
 | `command/command_test.go` | Every definition is valid for Discord (names, descriptions, and every option: name, description, required before optional, at most 25 choices), names are unique, each command has a handler or exactly one per subcommand option (`checkHandlers`), `Definitions` keeps order; `Routes` yields `name`, or `name sub` per subcommand in name order; the helpers `find` and `runEmbedCommand`. |
@@ -385,13 +386,13 @@ go test ./app/endpoints/... ./app/adapter/discord/ ./app/platform/config/ ./app/
 | `discord/guild_test.go`, `permissions_test.go` | `DecodeGuildCreate` on a trimmed real payload (string snowflakes and bit sets, extra fields ignored), a null `system_channel_id`, and refusals; `ChannelPermissions` in 12 cases (owner, administrator, @everyone and role bases, each overwrite level and their order) and `Has`. |
 | `discord/member_cache_test.go` | Kept until exactly the TTL, then fetched again; guilds are separate; a failure isn't kept; 10 callers at once make one fetch (checked to fail with the per-guild lock removed); adding a guild removes expired and never-filled entries; a fetch in progress, first or refresh, keeps its entry when another guild is added, so the next caller doesn't fetch again (fails with the old sweep: 3 fetches); `Stop` cuts a fetch in flight short and refuses later ones without reaching the source (fails with a no-op `Stop`). |
 | `discord/mock_test.go` | Helpers only: `testClient` (points the real `apiURL` at an `httptest` server), `recordingServer` (records the last request), `memberServer` (pages a fake guild's members as Discord does, recording each query), `fakeGuildSource`. (`dmServer`, Discord's side of a DM, is in `service_test.go`.) |
-| `config/config_test.go` | `AppID` and `DevGuild`: set, empty, not a number, negative. `S3Config.Enabled`: empty is off, full is on, and each missing key of a partly filled section is named. |
+| `config/config_test.go` | `Load`: see `config.md`, "Tests". `AppID` and `DevGuild`: set, empty, not a number, negative. `S3Config.Enabled`: empty is off, full is on, and each missing key of a partly filled section is named. |
 
 ### Live check
 
 Requires `config.yaml` with the **test bot's** `token` and `application_id`, and `dev_guild_id` set to the test server.
 
-1. `go run ./cmd`: the logs show `postgres pool ready`, then `algorithm pictures …` (see "The picture preload"), `commands registered scope=guild guild=… count=14` (12 before `/oll` and `/pll`, 11 before `/daily`, 10 before `/reminder`, 9 before `/stopwatch`), then `gateway: all shards ready`.
+1. `go run ./cmd`: the logs show `config loaded source=config.yaml`, `postgres pool ready`, then `algorithm pictures …` (see "The picture preload"), `commands registered scope=guild guild=… count=14` (12 before `/oll` and `/pll`, 11 before `/daily`, 10 before `/reminder`, 9 before `/stopwatch`), then `gateway: all shards ready`.
 2. In the test server, `/help` shows a blue embed with 11 fields, and `/invite` shows a green embed whose link opens the bot's install page. The link needs Default Install Settings on the test app (Installation page). Each logs `endpoints: interaction handled`.
 3. `SELECT command_name, usage_month, usage_count FROM command_track;` shows `help` and `invite`.
 4. The solve commands need solves in the dev database, which only the timer (phase 5) creates, and a refused command creates no user row (the refusal rolls back `EnsureUser`). The vault note `Testing/Solve Commands Live Check.md` has the seed (`Testing/Solve Commands SQL/seed-solves.sql`, run with `-v me=<Discord ID>` into `postgres18`'s `cubecrafter`), a 15-step script with every expected reply, and the queries that check the database afterwards. Rows inserted by SQL have no `user_stats` row, so `/personal_bests` says there are none until an adjust or a delete recomputes them. Run on 2026-12-12: every reply and the final database state matched.

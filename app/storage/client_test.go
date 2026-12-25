@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"cubecrafter/app/platform/sigv4"
 )
 
 // testConfig is a bucket on S3-compatible storage at endpoint.
@@ -54,7 +56,7 @@ func TestGetObject(t *testing.T) {
 	if got.Method != http.MethodGet || got.URL.EscapedPath() != "/pictures/oll/1.png" {
 		t.Errorf("request = %s %s, want GET /pictures/oll/1.png", got.Method, got.URL.EscapedPath())
 	}
-	if h := got.Header.Get("X-Amz-Content-Sha256"); h != emptyPayloadHash {
+	if h := got.Header.Get("X-Amz-Content-Sha256"); h != sigv4.EmptyPayloadHash {
 		t.Errorf("X-Amz-Content-Sha256 = %q, want the empty payload's hash", h)
 	}
 	if h := got.Header.Get("X-Amz-Date"); h != "20261218T093000Z" {

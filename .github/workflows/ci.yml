@@ -1,9 +1,9 @@
 name: CI
 
 # Every push and pull request is checked. A push to main that passes is then
-# deployed to the Lightsail instance (the deploy job, last). Until cutover that
-# instance runs the test application, with dev_guild_id set: its config.yaml
-# lives on the instance, never in GitHub.
+# deployed to the Lightsail instance (the deploy job, last), which runs
+# production, once the owner approves it. The bot's settings are in AWS Secrets
+# Manager, never in GitHub (.claude/docs/config.md).
 on:
   push:
     branches: [main]
@@ -94,8 +94,8 @@ jobs:
       - name: Build
         run: docker build -t cubecrafter:ci -t "cubecrafter:${GITHUB_SHA}" .
 
-      # No config is mounted, so the bot must start and then stop at "load
-      # config". That proves the static binary runs on the distroless base.
+      # There is no config file and no CONFIG_SECRET_ID, so the bot must start
+      # and then stop at "load config". That proves the static binary runs on the distroless base.
       - name: Bot starts
         shell: bash
         run: |

@@ -61,7 +61,13 @@ func main() {
 // run starts the bot and blocks until it is told to stop. It never migrates
 // the database: that is the separate cmd/migrate command.
 func run(logger *slog.Logger) error {
-	cfg, err := platformconfig.ReadConfig()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// After the first signal, restore the default handling, so a second
+	// Ctrl+C kills the process if shutdown is slow.
+	context.AfterFunc(ctx, stop)
+
+	cfg, err := platformconfig.Load(ctx, logger)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
@@ -73,12 +79,6 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	// After the first signal, restore the default handling, so a second
-	// Ctrl+C kills the process if shutdown is slow.
-	context.AfterFunc(ctx, stop)
 
 	// The pool comes up before the gateway, and closes after gw.Run returns,
 	// which is after in-flight handlers have finished.

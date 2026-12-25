@@ -6,11 +6,11 @@ Lightsail's automatic snapshots (the latest 7 daily ones) stay on. The two cover
 
 | | Snapshot | Dump |
 |---|---|---|
-| Brings back | The whole machine, `config.yaml` included | The database, one table, or some rows |
+| Brings back | The whole machine, its settings files included | The database, one table, or some rows |
 | Reaches back | 7 days | 90 days |
 | If the instance is deleted | Automatic snapshots go with it; only manual ones stay | Not affected |
 
-**Not in a dump:** `config.yaml` (the tokens and the database password) and the database role. Only the snapshots hold them, so keep a copy of `config.yaml` in a password manager.
+**Not in a dump:** the bot's settings (the tokens and the database password) and the database role. The settings are in AWS Secrets Manager (`config.md`), so losing the instance doesn't lose them. Until that setup is done they are only in `config.yaml` on the instance and in its snapshots.
 
 ## Files
 
@@ -36,7 +36,7 @@ An install never runs a backup and never switches the timer on or off. A timer t
 Choices worth keeping:
 
 - **On the instance, not in the bot.** The bot's image is distroless and has no `pg_dump`. The database container's own `pg_dump` always matches the server's version.
-- **The settings are not in `/etc/cubecrafter`.** That folder is mounted into the bot's container.
+- **The backup's settings are not in `/etc/cubecrafter`.** Only root may read them, while the deploy's SSH user has to read the bot's `bot.env` there.
 - **The key can only add dumps.** Whoever takes over the instance can't read, list or delete the old ones. They could overwrite one whose name they guess, so the bucket keeps versions.
 - **Rows are counted, not looked up in the table list.** `pg_dump` lists `TABLE DATA` for an empty table too, so the list can't tell an emptied table from a full one. The check only catches a table with no rows at all: one that lost most of them still passes, but the counts are in the journal (`journalctl -u cubecrafter-backup | grep rows`).
 - **The `INT` and `TERM` traps.** A run that systemd stops at its 10-minute limit must report a failure. Without the traps the `EXIT` trap would see the status of the last finished command.
@@ -214,9 +214,11 @@ If the backup of the damaged state fails its check, go on without it: the damage
 ```sh
 docker exec cubecrafter-db psql -U cubecrafter -d postgres -c "ALTER DATABASE cubecrafter RENAME TO cubecrafter_damaged"
 docker exec cubecrafter-db psql -U cubecrafter -d postgres -c "ALTER DATABASE cubecrafter_restored RENAME TO cubecrafter"
-docker run --rm --network cubecrafter -v /etc/cubecrafter:/config:ro --entrypoint /usr/local/bin/migrate "$(docker inspect -f '{{.Config.Image}}' cubecrafter)" up
+docker run --rm --network cubecrafter --env-file /etc/cubecrafter/bot.env --entrypoint /usr/local/bin/migrate "$(docker inspect -f '{{.Config.Image}}' cubecrafter)" up
 docker start cubecrafter
 ```
+
+If `migrate` stops at `load config: stat /config/config.yaml`, the bot's image is older than the move to Secrets Manager (built on 2026-12-24) and reads only the file: use `-v /etc/cubecrafter:/config:ro` in place of `--env-file …`.
 
 Drop `cubecrafter_damaged` only once you are sure (`dropdb -U cubecrafter cubecrafter_damaged` in the container), and delete the files in the container's `/tmp`.
 
@@ -224,6 +226,6 @@ Two effects of going back in time: a reminder already sent today can go out agai
 
 ### D. The instance is lost
 
-If the instance is broken but still listed in Lightsail, **don't delete it yet**: its automatic snapshots would go with it. A new instance from the newest snapshot is the quickest way back, since it holds `config.yaml` too. Restore the newest dump over it as in C if the dump is newer.
+If the instance is broken but still listed in Lightsail, **don't delete it yet**: its automatic snapshots would go with it. A new instance from the newest snapshot is the quickest way back, since it holds the containers and `bot.env` too. Move the static IP to it: the key in `bot.env` works from no other address. Restore the newest dump over it as in C if the dump is newer.
 
-Without a snapshot: create an instance with Docker, the network `cubecrafter`, and the `cubecrafter-db` container (`POSTGRES_USER` and `POSTGRES_DB` both `cubecrafter`, the password from `config.yaml`, the volume `cubecrafter-pgdata` on `/var/lib/postgresql`, no published port, `--restart unless-stopped`). Restore into its empty `cubecrafter` database as in A, put `config.yaml` back in `/etc/cubecrafter` (`root:65532`, 0640), update the `LIGHTSAIL_HOST` and `LIGHTSAIL_HOST_KEY` secrets, and deploy. Then set the backups up again. **Never while the old instance still runs the bot:** two bots on one token answer everything twice.
+Without a snapshot: create an instance with Docker, the network `cubecrafter`, and the `cubecrafter-db` container (`POSTGRES_USER` and `POSTGRES_DB` both `cubecrafter`, the password from the secret `cubecrafter/production`, the volume `cubecrafter-pgdata` on `/var/lib/postgresql`, no published port, `--restart unless-stopped`). Restore into its empty `cubecrafter` database as in A, write `/etc/cubecrafter/bot.env` with a new access key (`config.md`, steps 2 and 3; if the static IP changed, put the new one in the policy), update the `LIGHTSAIL_HOST` and `LIGHTSAIL_HOST_KEY` secrets, and deploy. Then set the backups up again. **Never while the old instance still runs the bot:** two bots on one token answer everything twice.

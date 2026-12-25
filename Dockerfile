@@ -13,9 +13,12 @@ RUN go build -trimpath -ldflags="-s -w" -o /out/cubecrafter ./cmd \
  && go build -trimpath -ldflags="-s -w" -o /out/migrate ./cmd/migrate
 
 # Runtime stage: distroless static has CA certificates and zone files, no shell,
-# and runs as nonroot (uid 65532). Both binaries read config.yaml from the
-# working directory, so it is mounted into /config. A volume mounted there hides
-# whatever the folder held, which is why the binaries live in /usr/local/bin.
+# and runs as nonroot (uid 65532). In production both binaries read their
+# settings from AWS Secrets Manager (CONFIG_SECRET_ID and the AWS_* variables).
+# Without CONFIG_SECRET_ID they read config.yaml from the working directory, so
+# a container run by hand can have it mounted into /config. A volume mounted
+# there hides whatever the folder held, which is why the binaries live in
+# /usr/local/bin.
 FROM gcr.io/distroless/static:nonroot
 COPY --from=build /out/ /usr/local/bin/
 WORKDIR /config

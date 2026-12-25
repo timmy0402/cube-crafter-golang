@@ -4,18 +4,22 @@
 #
 #   ssh <instance> bash -s -- <tag> < deploy/lightsail/deploy.sh
 #
-# The bot's config.yaml lives only on the instance, in CONFIG_DIR. The script
-# migrates the database, stops the running bot, starts the new image, waits
-# for it to connect to Discord, and keeps the newest KEEP_IMAGES images for a
-# rollback by hand. Exactly one bot container runs at a time: two would open
-# two gateway sessions and answer every interaction twice.
+# The bot and migrate read their settings from AWS Secrets Manager. The
+# instance holds only ENV_FILE: which secret to read, and a key that can read
+# nothing else (.claude/docs/config.md). The script migrates the database,
+# stops the running bot, starts the new image, waits for it to connect to
+# Discord, and keeps the newest KEEP_IMAGES images for a rollback by hand.
+# Exactly one bot container runs at a time: two would open two gateway sessions
+# and answer every interaction twice.
 set -euo pipefail
 
 readonly IMAGE=cubecrafter
 readonly CONTAINER=cubecrafter
-readonly CONFIG_DIR=/etc/cubecrafter
-# The Docker network the bot shares with its PostgreSQL container, which
-# config.yaml names as postgres.host. The database publishes no port, so only
+# CONFIG_SECRET_ID, AWS_REGION, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY.
+# Docker keeps them with the container, so a restart needs no file.
+readonly ENV_FILE=/etc/cubecrafter/bot.env
+# The Docker network the bot shares with its PostgreSQL container, which the
+# settings name as postgres.host. The database publishes no port, so only
 # containers on this network reach it.
 readonly NETWORK=cubecrafter
 # The bot needs up to 30 s to stop: 20 s for commands still running
@@ -34,10 +38,9 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
 	echo "image $image isn't on this instance: docker load it first" >&2
 	exit 1
 fi
-# Only checked for existence: the file is readable by the container's user
-# (uid 65532), not necessarily by the one running this script.
-if [[ ! -e "$CONFIG_DIR/config.yaml" ]]; then
-	echo "$CONFIG_DIR/config.yaml is missing" >&2
+# docker run reads the file as the user running this script, not as root.
+if [[ ! -r "$ENV_FILE" ]]; then
+	echo "$ENV_FILE is missing, or $(id -un) can't read it (it should be root:docker, 0640)" >&2
 	exit 1
 fi
 if ! docker network inspect "$NETWORK" >/dev/null 2>&1; then
@@ -46,11 +49,12 @@ if ! docker network inspect "$NETWORK" >/dev/null 2>&1; then
 fi
 
 # 1. Migrate with the new image while the old bot still runs, so a failed
-# migration leaves the old bot answering.
+# migration leaves the old bot answering. So does a secret that can't be read or
+# lacks a setting the bot needs, since migrate reads the one the bot is about to.
 echo "== migrate up ($image)"
 docker run --rm --name "$CONTAINER-migrate" \
 	--network "$NETWORK" \
-	-v "$CONFIG_DIR:/config:ro" \
+	--env-file "$ENV_FILE" \
 	--entrypoint /usr/local/bin/migrate \
 	"$image" up
 
@@ -78,7 +82,7 @@ docker run -d --name "$CONTAINER" \
 	--restart unless-stopped \
 	--stop-timeout "$STOP_TIMEOUT" \
 	--log-driver json-file --log-opt max-size=50m --log-opt max-file=5 \
-	-v "$CONFIG_DIR:/config:ro" \
+	--env-file "$ENV_FILE" \
 	"$image" >/dev/null
 
 # 4. Wait until it has connected to Discord. A restart means it exited (a bad

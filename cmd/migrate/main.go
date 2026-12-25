@@ -1,9 +1,11 @@
 // Command migrate applies or reverts the database migrations in migrations/
-// against the database in config.yaml. It is a deploy step, separate from the
-// bot (cmd), which never migrates.
+// against the database in the config, which it finds as the bot does
+// (config.Load). It is a deploy step, separate from the bot (cmd), which never
+// migrates.
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -31,7 +33,7 @@ func run(logger *slog.Logger, args []string) error {
 	}
 	direction := args[0]
 
-	cfg, err := platformconfig.ReadConfig()
+	cfg, err := platformconfig.Load(context.Background(), logger)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}

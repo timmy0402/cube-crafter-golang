@@ -1,5 +1,5 @@
 // Package storage reads objects from S3, or from storage that speaks S3's
-// API, with requests signed by hand (sigv4.go) rather than through the AWS
+// API, with requests signed by app/platform/sigv4 rather than through the AWS
 // SDK. The bot uses it once, at startup, to preload the algorithm pictures.
 package storage
 
@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"cubecrafter/app/platform/sigv4"
 )
 
 // maxObjectSize is the largest object GetObject reads. The pictures are a few
@@ -39,7 +41,7 @@ type Config struct {
 // Client reads objects from one bucket. Create it with NewClient.
 type Client struct {
 	http   *http.Client
-	creds  credentials
+	creds  sigv4.Credentials
 	region string
 	// base is the URL of the bucket, without a trailing slash: an object's
 	// URL is base + "/" + key.
@@ -75,7 +77,7 @@ func NewClient(httpClient *http.Client, cfg Config) (*Client, error) {
 	}
 	return &Client{
 		http:   cmp.Or(httpClient, http.DefaultClient),
-		creds:  credentials{accessKeyID: cfg.AccessKeyID, secretAccessKey: cfg.SecretAccessKey},
+		creds:  sigv4.Credentials{AccessKeyID: cfg.AccessKeyID, SecretAccessKey: cfg.SecretAccessKey},
 		region: cfg.Region,
 		base:   base,
 		now:    time.Now,
@@ -83,12 +85,12 @@ func NewClient(httpClient *http.Client, cfg Config) (*Client, error) {
 }
 
 // objectURL is the URL of the object key. Its path is sent exactly as it is
-// signed (uriEncodePath), where Go's own escaping would leave some
+// signed (sigv4.EncodePath), where Go's own escaping would leave some
 // characters, such as "+", unescaped.
 func (c *Client) objectURL(key string) *url.URL {
 	u := c.base
 	u.Path += "/" + key
-	u.RawPath = uriEncodePath(u.Path)
+	u.RawPath = sigv4.EncodePath(u.Path)
 	return &u
 }
 
@@ -99,8 +101,8 @@ func (c *Client) GetObject(ctx context.Context, key string) ([]byte, error) {
 	if err != nil {
 		return nil, &Error{Key: key, Err: err}
 	}
-	req.Header.Set("X-Amz-Content-Sha256", emptyPayloadHash)
-	sign(req, c.creds, c.region, "s3", emptyPayloadHash, c.now())
+	req.Header.Set("X-Amz-Content-Sha256", sigv4.EmptyPayloadHash)
+	sigv4.Sign(req, c.creds, c.region, "s3", sigv4.EmptyPayloadHash, c.now())
 
 	resp, err := c.http.Do(req)
 	if err != nil {

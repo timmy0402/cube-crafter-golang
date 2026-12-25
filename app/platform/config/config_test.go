@@ -1,10 +1,225 @@
 package config
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"io/fs"
+	"log/slog"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
+
+	"cubecrafter/app/platform/secrets"
 )
+
+// fakeSecret stands in for Secrets Manager. It records the call it got.
+type fakeSecret struct {
+	text string
+	err  error
+
+	called bool
+	key    secrets.Config
+	id     string
+}
+
+func (f *fakeSecret) fetch(_ context.Context, key secrets.Config, id string) (string, error) {
+	f.called, f.key, f.id = true, key, id
+	return f.text, f.err
+}
+
+// configYAML is a config the bot can start with, whose database is on host.
+func configYAML(host string) string {
+	return "discord:\n  token: \"bot-token\"\n  application_id: \"123\"\npostgres:\n  host: \"" + host + "\"\n  username: \"bot\"\n  database: \"cubecrafter\"\n"
+}
+
+// inDirWithFile moves the test into a new directory whose config.yaml holds
+// text, or that has none if text is empty.
+func inDirWithFile(t *testing.T, text string) {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	if text == "" {
+		return
+	}
+	if err := os.WriteFile("config.yaml", []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// setSecretEnv sets the variables production sets.
+func setSecretEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("CONFIG_SECRET_ID", "cubecrafter/production")
+	t.Setenv("AWS_REGION", "eu-west-2")
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKID")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "aws-secret")
+}
+
+// Without CONFIG_SECRET_ID the file is read, even with AWS keys in the
+// environment, as a developer may have.
+func TestLoadFromFile(t *testing.T) {
+	setSecretEnv(t)
+	t.Setenv("CONFIG_SECRET_ID", "")
+	inDirWithFile(t, configYAML("from-file"))
+	var secret fakeSecret
+	var logs bytes.Buffer
+
+	cfg, err := load(t.Context(), slog.New(slog.NewTextHandler(&logs, nil)), secret.fetch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Postgres.Host != "from-file" || secret.called {
+		t.Errorf("host = %q, Secrets Manager called = %t; want the file's and no call", cfg.Postgres.Host, secret.called)
+	}
+	if !strings.Contains(logs.String(), "source=config.yaml") {
+		t.Errorf("log = %q, want the source named", logs.String())
+	}
+}
+
+func TestLoadWithoutFile(t *testing.T) {
+	t.Setenv("CONFIG_SECRET_ID", "")
+	inDirWithFile(t, "")
+	var secret fakeSecret
+	if _, err := load(t.Context(), slog.New(slog.DiscardHandler), secret.fetch); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("err = %v, want fs.ErrNotExist", err)
+	}
+}
+
+// With CONFIG_SECRET_ID set the secret is read, and a file beside it ignored.
+// The log names the source and holds nothing from the secret.
+func TestLoadFromSecret(t *testing.T) {
+	setSecretEnv(t)
+	inDirWithFile(t, configYAML("from-file"))
+	secret := fakeSecret{text: configYAML("from-secret")}
+	var logs bytes.Buffer
+
+	cfg, err := load(t.Context(), slog.New(slog.NewTextHandler(&logs, nil)), secret.fetch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Postgres.Host != "from-secret" || cfg.Discord.Token != "bot-token" {
+		t.Errorf("config = %+v, want the secret's", cfg)
+	}
+	wantKey := secrets.Config{Region: "eu-west-2", AccessKeyID: "AKID", SecretAccessKey: "aws-secret"}
+	if secret.id != "cubecrafter/production" || secret.key != wantKey {
+		t.Errorf("fetched %q with %+v, want cubecrafter/production with %+v", secret.id, secret.key, wantKey)
+	}
+	log := logs.String()
+	if !strings.Contains(log, `source="secrets manager"`) || !strings.Contains(log, "secret=cubecrafter/production") {
+		t.Errorf("log = %q, want the source and the secret's name", log)
+	}
+	for _, private := range []string{"bot-token", "from-secret", "AKID", "aws-secret"} {
+		if strings.Contains(log, private) {
+			t.Errorf("log %q holds %q", log, private)
+		}
+	}
+}
+
+// A secret that can't be used stops the start, although a good file is there.
+func TestLoadNeverFallsBackToTheFile(t *testing.T) {
+	errFetch := errors.New("AccessDeniedException")
+	tests := []struct {
+		name    string
+		secret  fakeSecret
+		wantErr string
+	}{
+		{"not readable", fakeSecret{err: errFetch}, "AccessDeniedException"},
+		{"empty", fakeSecret{}, "secret cubecrafter/production"},
+		{"not YAML", fakeSecret{text: "discord: [token"}, "secret cubecrafter/production"},
+		{"no database host", fakeSecret{text: configYAML("")}, "postgres.host"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setSecretEnv(t)
+			inDirWithFile(t, configYAML("from-file"))
+			cfg, err := load(t.Context(), slog.New(slog.DiscardHandler), tt.secret.fetch)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("load() = %+v, %v; want an error with %q", cfg, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// A setting only the bot needs is checked in the secret, so that cmd/migrate
+// stops a deploy the new bot couldn't start from. In the file it isn't, so
+// cmd/migrate runs with only the database filled in.
+func TestLoadChecksTheBotsSettingsInTheSecret(t *testing.T) {
+	const database = "postgres:\n  host: \"db\"\n  username: \"bot\"\n  database: \"cubecrafter\"\n"
+	tests := []struct {
+		name    string
+		text    string
+		wantErr string
+	}{
+		{"no discord section", database, "discord.token is required"},
+		{"discord indentation lost", "discord:\ntoken: \"t\"\napplication_id: \"123\"\n" + database, "discord.token is required"},
+		{"no application_id", "discord:\n  token: \"t\"\n" + database, "discord.application_id is required"},
+		{"dev_guild_id not an ID", "discord:\n  token: \"t\"\n  application_id: \"123\"\n  dev_guild_id: \"x\"\n" + database, "discord.dev_guild_id"},
+		{"s3 filled in partly", configYAML("db") + "s3:\n  region: \"eu-west-2\"\n", "s3.bucket is required"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setSecretEnv(t)
+			inDirWithFile(t, tt.text)
+			secret := fakeSecret{text: tt.text}
+			_, err := load(t.Context(), slog.New(slog.DiscardHandler), secret.fetch)
+			if err == nil || !strings.Contains(err.Error(), "secret cubecrafter/production: ") || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("from the secret: err = %v, want the secret named and %q", err, tt.wantErr)
+			}
+
+			t.Setenv("CONFIG_SECRET_ID", "")
+			if _, err := load(t.Context(), slog.New(slog.DiscardHandler), secret.fetch); err != nil {
+				t.Errorf("from the file: err = %v, want nil", err)
+			}
+		})
+	}
+}
+
+// The deploy prints these errors in GitHub's log. The YAML library quotes the
+// text it stops at, so an error may name the line but never hold the value.
+func TestLoadErrorsHideTheSecret(t *testing.T) {
+	const value = "hunter2"
+	tests := []struct {
+		name    string
+		text    string
+		wantErr string
+	}{
+		{"unquoted password with a leading star", configYAML("db") + "  password: *" + value + "\n", "line 8"},
+		{"token on its section's line", configYAML("db") + "topgg: " + value + "\n", "line 8"},
+		{"a key given twice", configYAML("db") + value + ": 1\n" + value + ": 2\n", "line 9"},
+		{"a character YAML doesn't allow", configYAML("db") + "# " + value + "\x01\n", "not usable YAML"},
+		{"token in application_id", "discord:\n  token: \"t\"\n  application_id: \"" + value + "\"\npostgres:\n  host: \"db\"\n  username: \"bot\"\n  database: \"cubecrafter\"\n", "discord.application_id is not a Discord ID"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setSecretEnv(t)
+			inDirWithFile(t, "")
+			secret := fakeSecret{text: tt.text}
+			_, err := load(t.Context(), slog.New(slog.DiscardHandler), secret.fetch)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("err = %v, want one with %q", err, tt.wantErr)
+			}
+			if strings.Contains(err.Error(), value) {
+				t.Errorf("err = %q holds the value %q", err, value)
+			}
+		})
+	}
+}
+
+func TestLoadNamesTheMissingVariable(t *testing.T) {
+	for _, name := range []string{"AWS_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"} {
+		t.Run(name, func(t *testing.T) {
+			setSecretEnv(t)
+			t.Setenv(name, "")
+			inDirWithFile(t, configYAML("from-file"))
+			var secret fakeSecret
+			_, err := load(t.Context(), slog.New(slog.DiscardHandler), secret.fetch)
+			if err == nil || !strings.Contains(err.Error(), name+" is required") || secret.called {
+				t.Errorf("err = %v, Secrets Manager called = %t; want %s named and no call", err, secret.called, name)
+			}
+		})
+	}
+}
 
 func TestPostgresConnString(t *testing.T) {
 	tests := []struct {
