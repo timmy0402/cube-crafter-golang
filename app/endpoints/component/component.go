@@ -27,8 +27,10 @@ type Deps struct {
 	Timers      *session.Store
 	RecordSolve RecordSolve
 	SetReminder SetReminder
-	// Algorithms are the pictures /oll and /pll show; the zero Images shows
-	// text only.
+	// GetTrainerCase gives /train's Next its scramble.
+	GetTrainerCase GetTrainerCase
+	// Algorithms are the pictures /oll, /pll and /train's Show algorithm show;
+	// the zero Images shows text only.
 	Algorithms catalog.Images
 }
 
@@ -40,6 +42,12 @@ type RecordSolve interface {
 // SetReminder sets a user's daily reminder. *usecase.SetReminder satisfies it.
 type SetReminder interface {
 	Execute(ctx context.Context, in usecase.SetReminderInput) (reminder.Schedule, error)
+}
+
+// GetTrainerCase gives a scramble that leads to a case.
+// *usecase.GetTrainerCase satisfies it.
+type GetTrainerCase interface {
+	Execute(ctx context.Context, set, caseID string) (usecase.TrainerCase, error)
 }
 
 // MessageEditor edits the original response of an interaction.
@@ -54,6 +62,7 @@ func All(deps Deps) []Route {
 		timerRoutes(deps.Timers, deps.RecordSolve),
 		reminderRoutes(deps.SetReminder),
 		algorithmRoutes(deps.Algorithms),
+		trainRoutes(deps.GetTrainerCase, deps.Algorithms),
 	)
 }
 

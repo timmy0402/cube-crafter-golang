@@ -58,7 +58,8 @@ const pngSignature = "\x89PNG\r\n\x1a\n"
 // ErrStopped is the cause of every call that Stop cut short or refused.
 var ErrStopped = errors.New("scrambler: stopped for shutdown")
 
-// Client calls the Scrambler. It satisfies usecase.ScrambleSource.
+// Client calls the Scrambler. It satisfies usecase.ScrambleSource and
+// usecase.TrainerSource.
 type Client struct {
 	httpClient *http.Client
 	baseURL    *url.URL
@@ -68,7 +69,10 @@ type Client struct {
 	stop       context.CancelCauseFunc
 }
 
-var _ usecase.ScrambleSource = (*Client)(nil)
+var (
+	_ usecase.ScrambleSource = (*Client)(nil)
+	_ usecase.TrainerSource  = (*Client)(nil)
+)
 
 // NewClient returns a client that sends its requests with httpClient to the
 // Scrambler at baseURL, a scheme and a host with no path. The Scrambler needs
@@ -193,6 +197,68 @@ func (c *Client) scrambles(ctx context.Context, p puzzle.Puzzle, n int) ([]scram
 		return nil, err
 	}
 	return r.Scrambles, nil
+}
+
+// trainerResponse is the body of GET /v1/trainer/{set}/scrambles.
+type trainerResponse struct {
+	Scrambles []trainerScrambleResponse `json:"scrambles"`
+}
+
+type trainerScrambleResponse struct {
+	Case     trainerCaseResponse `json:"case"`
+	Scramble string              `json:"scramble"`
+	Images   imagesResponse      `json:"images"`
+}
+
+type trainerCaseResponse struct {
+	ID string `json:"id"`
+}
+
+// Case returns a scramble that leads to the case of set with this ID, or to a
+// random one if caseID is empty, with its picture. Like One it takes two
+// requests, and never waits for its turn.
+//
+// Anything but one scramble, for the case asked for, is a failure: the user
+// would practice something else than they chose.
+func (c *Client) Case(ctx context.Context, set, caseID string) (usecase.TrainerCase, error) {
+	path := "/v1/trainer/" + url.PathEscape(set) + "/scrambles?count=1"
+	if caseID != "" {
+		path += "&case=" + url.QueryEscape(caseID)
+	}
+	var r trainerResponse
+	err := c.get(ctx, "GET "+path, path, func(body io.Reader) error {
+		if err := json.UnmarshalRead(body, &r); err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		if len(r.Scrambles) != 1 {
+			return fmt.Errorf("response has %d scrambles, asked for 1", len(r.Scrambles))
+		}
+		s := r.Scrambles[0]
+		switch {
+		case strings.TrimSpace(s.Scramble) == "":
+			return errors.New("the scramble is blank")
+		case s.Case.ID == "":
+			return errors.New("the scramble doesn't say which case it is for")
+		case caseID != "" && !strings.EqualFold(s.Case.ID, caseID):
+			return fmt.Errorf("the scramble is for case %q, asked for %q", s.Case.ID, caseID)
+		}
+		return nil
+	})
+	if err != nil {
+		return usecase.TrainerCase{}, err
+	}
+	s := r.Scrambles[0]
+	picture, err := c.picture(ctx, puzzle.Cube3, s.Images.PNG)
+	if err != nil {
+		return usecase.TrainerCase{}, err
+	}
+	return usecase.TrainerCase{
+		ID: s.Case.ID,
+		Scramble: usecase.Scramble{
+			Text:  s.Scramble,
+			Image: base64.StdEncoding.EncodeToString(picture),
+		},
+	}, nil
 }
 
 // picture returns the PNG of a scramble of p, from the link the Scrambler gave

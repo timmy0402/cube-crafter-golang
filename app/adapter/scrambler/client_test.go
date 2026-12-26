@@ -400,3 +400,71 @@ func TestStopRefusesLaterCalls(t *testing.T) {
 		t.Errorf("sent %q, want nothing", requests)
 	}
 }
+
+// Case asks for a scramble that leads to the case, then for the 3x3 picture its
+// answer links to.
+func TestCase(t *testing.T) {
+	fake := &fakeScrambler{scrambles: fixture(t, "trainer_pll.json"), picture: testPicture}
+	got, err := testClient(t, fake, 0).Case(t.Context(), "pll", "T")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const moves = "B' L' B2 R' U2 F2 L' F2 L F2 R' F2 U2 R2 B' R2 U2 R2 U2"
+	if got.ID != "T" || got.Scramble.Text != moves {
+		t.Errorf("case = %q with %q, want T with the fixture's scramble", got.ID, got.Scramble.Text)
+	}
+	if picture, err := base64.StdEncoding.DecodeString(got.Scramble.Image); err != nil || string(picture) != testPicture {
+		t.Errorf("image = %q (%v), want the picture in base64", got.Scramble.Image, err)
+	}
+	want := []string{
+		"GET /v1/trainer/pll/scrambles?count=1&case=T",
+		"GET /v1/puzzles/333/image.png?scramble=" + strings.ReplaceAll(url.PathEscape(moves), "'", "%27") + "&width=500",
+	}
+	if requests := fake.requests(); !slices.Equal(requests, want) {
+		t.Errorf("requests = %q, want %q", requests, want)
+	}
+}
+
+// Without a case, any case is a good answer.
+func TestCaseRandom(t *testing.T) {
+	fake := &fakeScrambler{scrambles: fixture(t, "trainer_pll.json"), picture: testPicture}
+	got, err := testClient(t, fake, 0).Case(t.Context(), "pll", "")
+	if err != nil || got.ID != "T" {
+		t.Fatalf("Case = %q, %v; want the T that was answered", got.ID, err)
+	}
+	if requests := fake.requests(); requests[0] != "GET /v1/trainer/pll/scrambles?count=1" {
+		t.Errorf("first request = %q, want one that names no case", requests[0])
+	}
+}
+
+// Case fails on an answer it can't use, and doesn't send the request again.
+func TestCaseBadResponses(t *testing.T) {
+	const one = `{"case": {"id": "T"}, "scramble": "R U", "images": {"png": "/v1/puzzles/333/image.png?scramble=R%20U"}}`
+	tests := []struct {
+		name      string
+		scrambles string
+		picture   string
+		requests  int
+	}{
+		{"not JSON", "<html>oops</html>", testPicture, 1},
+		{"no scramble", `{"scrambles": []}`, testPicture, 1},
+		{"two scrambles", `{"scrambles": [` + one + `, ` + one + `]}`, testPicture, 1},
+		{"a blank scramble", `{"scrambles": [{"case": {"id": "T"}, "scramble": " ", "images": {"png": "/x.png?scramble="}}]}`, testPicture, 1},
+		{"no case", `{"scrambles": [{"scramble": "R U", "images": {"png": "/x.png?scramble=R%20U"}}]}`, testPicture, 1},
+		{"another case", `{"scrambles": [{"case": {"id": "Y"}, "scramble": "R U", "images": {"png": "/x.png?scramble=R%20U"}}]}`, testPicture, 1},
+		{"no link to a picture", `{"scrambles": [{"case": {"id": "T"}, "scramble": "R U"}]}`, testPicture, 1},
+		{"a picture that isn't a PNG", `{"scrambles": [` + one + `]}`, "<svg/>", 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &fakeScrambler{scrambles: tt.scrambles, picture: tt.picture}
+			got, err := testClient(t, fake, 0).Case(t.Context(), "pll", "T")
+			if !errors.Is(err, usecase.ErrScramblerUnavailable) {
+				t.Fatalf("Case = %+v, %v, want ErrScramblerUnavailable", got, err)
+			}
+			if n := len(fake.requests()); n != tt.requests {
+				t.Errorf("sent %d requests, want %d", n, tt.requests)
+			}
+		})
+	}
+}

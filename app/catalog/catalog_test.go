@@ -3,6 +3,7 @@ package catalog
 import (
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -13,6 +14,9 @@ func TestCaseCounts(t *testing.T) {
 	}
 	if n := len(moves[PLL]); n != 21 {
 		t.Errorf("algorithms.json has %d PLL cases, want 21", n)
+	}
+	if n := len(moves[F2L]); n != 41 {
+		t.Errorf("algorithms.json has %d F2L cases, want 41", n)
 	}
 }
 
@@ -114,8 +118,51 @@ func TestLoadRefusesBrokenData(t *testing.T) {
 	}
 }
 
+func TestFindCase(t *testing.T) {
+	tests := []struct {
+		set    Set
+		id     string
+		want   string // the case's ID, or empty for none
+		firstM string // its first move
+	}{
+		{PLL, "Aa", "Aa", "x"},
+		{PLL, "aa", "Aa", "x"},
+		{PLL, "JB", "Jb", "R"},
+		{OLL, "57", "57", "R"},
+		{F2L, "6", "6", "U'"},
+		{F2L, "42", "", ""},
+		{OLL, "T", "", ""}, // a PLL case
+		{PLL, "", "", ""},
+		{0, "1", "", ""},
+	}
+	for _, tt := range tests {
+		c, ok := FindCase(tt.set, tt.id)
+		first, _, _ := strings.Cut(c.Moves, " ")
+		if ok != (tt.want != "") || c.ID != tt.want || first != tt.firstM {
+			t.Errorf("FindCase(%s, %q) = %+v, %v; want %q", tt.set.Name(), tt.id, c, ok, tt.want)
+		}
+	}
+}
+
+func TestCaseIDs(t *testing.T) {
+	for s, n := range map[Set]int{OLL: 57, F2L: 41} {
+		ids := CaseIDs(s)
+		if len(ids) != n {
+			t.Fatalf("%s has %d cases, want %d", s.Name(), len(ids), n)
+		}
+		for i, id := range ids {
+			if id != strconv.Itoa(i+1) {
+				t.Errorf("%s case %d is %q, want them numbered from 1 in order", s.Name(), i+1, id)
+			}
+		}
+	}
+	if ids := CaseIDs(PLL); len(ids) != 21 || ids[0] != "Aa" || ids[2] != "E" || ids[20] != "Z" {
+		t.Errorf("PLL cases = %q, want all 21 in alphabetical order", ids)
+	}
+}
+
 func TestParseSet(t *testing.T) {
-	for _, s := range Sets {
+	for _, s := range TrainerSets {
 		if got, ok := ParseSet(s.Key()); !ok || got != s {
 			t.Errorf("ParseSet(%q) = %v, %v", s.Key(), got, ok)
 		}

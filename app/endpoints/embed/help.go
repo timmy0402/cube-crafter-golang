@@ -17,6 +17,7 @@ func Help() discord.EmbedRequest {
 			{Name: "/delete_time", Value: "Remove an incorrect time record"},
 			{Name: "/personal_bests", Value: "View your personal bests for the specified puzzle"},
 			{Name: "/oll / /pll", Value: "Reference library for CFOP algorithms"},
+			{Name: "/train", Value: "Practice PLL, OLL and F2L cases with scrambles that lead to them"},
 			{Name: "/daily", Value: "Start your daily section with timer"},
 			{Name: "/leaderboard", Value: "Get your server daily leaderboard"},
 			{Name: "/reminder set / disable / show", Value: "Opt in to a daily reminder DM at your chosen time + timezone"},

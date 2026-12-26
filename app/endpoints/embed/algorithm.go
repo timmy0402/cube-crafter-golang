@@ -26,13 +26,9 @@ func NoAlgorithmSelected() discord.EmbedRequest {
 // group. imageFile is the name of c's picture uploaded with the message, or
 // empty if there is none.
 func AlgorithmPage(s catalog.Set, group string, c catalog.Case, i, n int, imageFile string) discord.EmbedRequest {
-	color := ColorYellow
-	if s == catalog.PLL {
-		color = ColorGreen
-	}
 	e := discord.EmbedRequest{
 		Title:  fmt.Sprintf("%s Algorithms: %s", s.Name(), group),
-		Color:  color,
+		Color:  setColor(s),
 		Fields: []discord.EmbedFieldRequest{{Name: s.Name() + " " + c.ID, Value: c.Moves}},
 		Footer: &discord.EmbedFooterRequest{Text: fmt.Sprintf("Algorithm %d/%d", i, n)},
 	}
@@ -40,4 +36,15 @@ func AlgorithmPage(s catalog.Set, group string, c catalog.Case, i, n int, imageF
 		e.Image = &discord.EmbedImageRequest{URL: "attachment://" + imageFile}
 	}
 	return e
+}
+
+// setColor is the color of set s in the guides and in /train.
+func setColor(s catalog.Set) int {
+	switch s {
+	case catalog.OLL:
+		return ColorYellow
+	case catalog.PLL:
+		return ColorGreen
+	}
+	return ColorAzure
 }

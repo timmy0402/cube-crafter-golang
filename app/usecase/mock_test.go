@@ -358,6 +358,19 @@ func (f *fakeScrambleSource) Many(_ context.Context, p puzzle.Puzzle, n int) ([]
 	return f.scrambles, f.err
 }
 
+// fakeTrainerSource answers with res and err, and records what it was asked for.
+type fakeTrainerSource struct {
+	res TrainerCase
+	err error
+
+	gotSet, gotCase string
+}
+
+func (f *fakeTrainerSource) Case(_ context.Context, set, caseID string) (TrainerCase, error) {
+	f.gotSet, f.gotCase = set, caseID
+	return f.res, f.err
+}
+
 // fakeNotifier records whom it reminded. errs makes the reminder to a Discord
 // ID fail; onSend, when set, runs at the start of every call.
 type fakeNotifier struct {
