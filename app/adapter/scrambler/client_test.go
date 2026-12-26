@@ -180,6 +180,82 @@ func TestGetMovesRefused(t *testing.T) {
 	}
 }
 
+// The scramble reaches the Scrambler as the user gave it: a bare "+" would mean
+// a space.
+func TestSolution(t *testing.T) {
+	fake := &fakeScrambler{solution: `{"puzzle":"333","solution":"F U2 R'"}`}
+	const scramble = "R++ U2' D--\nF & B"
+	got, err := testClient(t, fake, 0).Solution(t.Context(), puzzle.Cube3, scramble)
+	if err != nil || got != "F U2 R'" {
+		t.Fatalf("Solution = %q, %v; want F U2 R'", got, err)
+	}
+	requests := fake.requests()
+	if len(requests) != 1 {
+		t.Fatalf("requests = %q, want 1", requests)
+	}
+	query, ok := strings.CutPrefix(requests[0], "GET /v1/puzzles/333/solution?")
+	if !ok {
+		t.Fatalf("request = %q, want a 3x3 solution", requests[0])
+	}
+	q, err := url.ParseQuery(query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(q) != 1 || q.Get("scramble") != scramble {
+		t.Errorf("query = %v, want only the scramble %q", q, scramble)
+	}
+}
+
+// An empty solution is an answer: the scramble leaves the puzzle solved. An
+// answer with no solution in it is a failure, and isn't asked for again.
+func TestSolutionAnswers(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		ok   bool
+	}{
+		{"already solved", `{"puzzle":"333","solution":""}`, true},
+		{"no solution", `{"puzzle":"333"}`, false},
+		{"a null solution", `{"puzzle":"333","solution":null}`, false},
+		{"not JSON", "<html>oops</html>", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &fakeScrambler{solution: tt.body}
+			got, err := testClient(t, fake, 0).Solution(t.Context(), puzzle.Cube3, "R R'")
+			if got != "" || (err == nil) != tt.ok {
+				t.Errorf("Solution = %q, %v; want an empty one, and success: %v", got, err, tt.ok)
+			}
+			if !tt.ok && !errors.Is(err, usecase.ErrScramblerUnavailable) {
+				t.Errorf("err = %v, want ErrScramblerUnavailable", err)
+			}
+			if n := len(fake.requests()); n != 1 {
+				t.Errorf("sent %d requests, want 1", n)
+			}
+		})
+	}
+}
+
+// A refused scramble is a MovesError. A failure's error names the call without
+// the scramble, since it goes in the log.
+func TestSolutionErrors(t *testing.T) {
+	fake := &fakeScrambler{statuses: []int{400}, failure: `{"detail": "move 3, Q, is unknown or can't be done there"}`}
+	_, err := testClient(t, fake, 0).Solution(t.Context(), puzzle.Cube3, "R U Q")
+	if moves, ok := errors.AsType[*usecase.MovesError](err); !ok || moves.Detail != "move 3, Q, is unknown or can't be done there" {
+		t.Errorf("err = %v, want a MovesError with the Scrambler's detail", err)
+	}
+
+	fake = &fakeScrambler{statuses: slices.Repeat([]int{http.StatusBadGateway}, 6)}
+	_, err = testClient(t, fake, 0).Solution(t.Context(), puzzle.Cube3, "R U Q")
+	e, ok := errors.AsType[*Error](err)
+	if !ok || e.Route != "GET /v1/puzzles/333/solution" || !errors.Is(err, usecase.ErrScramblerUnavailable) {
+		t.Errorf("err = %#v, want an *Error for GET /v1/puzzles/333/solution", err)
+	}
+	if n := len(fake.requests()); n != 6 {
+		t.Errorf("sent %d requests, want 6: a 502 is sent again", n)
+	}
+}
+
 // One and Many send no moves of a user's, so a 400 with a detail is a failure
 // like any other.
 func TestScramblesNeverRefuseMoves(t *testing.T) {
@@ -408,6 +484,9 @@ func TestInvalidPuzzleSendsNothing(t *testing.T) {
 	}
 	if _, err := c.Many(t.Context(), 0, 1); err == nil {
 		t.Error("Many(invalid puzzle) succeeded")
+	}
+	if _, err := c.Solution(t.Context(), 0, "R"); err == nil {
+		t.Error("Solution(invalid puzzle) succeeded")
 	}
 	if requests := fake.requests(); len(requests) != 0 {
 		t.Errorf("sent %q, want nothing", requests)

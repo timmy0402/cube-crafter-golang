@@ -30,13 +30,14 @@ func fixture(t *testing.T, name string) string {
 	return string(b)
 }
 
-// fakeScrambler answers a request for scrambles with scrambles, and one for a
-// picture with picture. It gives its first requests the statuses in statuses,
+// fakeScrambler answers a request for a picture with picture, one for a solution
+// with solution, and any other with scrambles. It gives its first requests the statuses in statuses,
 // in order, and every later one a 200. A failed answer's body is failure, or
 // "upstream trouble" when that is empty.
 type fakeScrambler struct {
 	scrambles string
 	picture   string
+	solution  string
 	statuses  []int
 	failure   string
 
@@ -55,11 +56,14 @@ func (f *fakeScrambler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(cmp.Or(f.failure, "upstream trouble")))
 		return
 	}
-	if strings.HasSuffix(r.URL.Path, "/image.png") {
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/image.png"):
 		w.Write([]byte(f.picture))
-		return
+	case strings.HasSuffix(r.URL.Path, "/solution"):
+		w.Write([]byte(f.solution))
+	default:
+		w.Write([]byte(f.scrambles))
 	}
-	w.Write([]byte(f.scrambles))
 }
 
 // requests returns the requests so far, such as "GET /v1/puzzles".

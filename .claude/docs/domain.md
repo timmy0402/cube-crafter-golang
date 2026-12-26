@@ -67,6 +67,7 @@ The other half of the Build Plan's guard, "`app/usecase` never imports an adapte
 - **`Name`** is the label shown in command choices. The Python bot's embeds show the key (`PYRA`), not the label.
 - **`EventID`** is the WCA's own ID for the event, which the Scrambler API uses in its addresses (scrambler.md). It is never stored.
 - **`SessionsCap`** is the most scrambles one `/sessions` gives. Bigger cubes have longer scrambles, so fewer fit in Discord's 2,000-character message. 0 means `/sessions` doesn't offer the puzzle.
+- **`HasSolver`** says whether the Scrambler can solve the puzzle's scrambles: 2x2, 3x3, pyraminx and skewb. `/solve` offers only those.
 - **`/sessions` option values:** Python used the old Scrambler's codes (`TWO`) as its option values. The Go bot sends the keys (`2x2`), and the client converts with `EventID()` when it calls the Scrambler.
 - **`CheckSessions(n)`** holds the `/sessions` rule: `ErrNoSessions` for a puzzle it doesn't offer, `ErrTooFewScrambles` below 1, `ErrTooManyScrambles` above `SessionsCap`. **`MaxSessionsCap()`** (10) is the `count` option's maximum (scrambler.md).
 - **`All()`** returns the 11 in order, for building command choices.
@@ -213,7 +214,7 @@ No database, no network, no `TEST_DATABASE_URL`.
 | File | Covers |
 |---|---|
 | `domain_test.go` | The guard's rule on stdlib, domain (including the root `app/domain`, but not `app/domainx`), adapter, use-case, third-party and `C` paths; the walk over the real files. |
-| `puzzle/puzzle_test.go` | `All` order; every puzzle's key, name, cap and `IsNxN` against `_constants.py`, and its WCA event ID; `Parse` round trip and exact matching; invalid values. |
+| `puzzle/puzzle_test.go` | `All` order; every puzzle's key, name, cap and `IsNxN` against `_constants.py`, and its WCA event ID; `Parse` round trip and exact matching; which have a solver; invalid values. |
 | `puzzle/moves_test.go` | `CleanMoves`: each of the three characters, moves already plain, line breaks kept. |
 | `solve/penalty_test.go` | The stored strings; `ParsePenalty` round trip; strict rejection (`""`, `completed`, `dnf`, `"+2 "`). |
 | `solve/attempt_test.go` | `NewAttempt` truncation and both errors; `Effective` for each penalty; every `WithPlus2`/`WithDNF` transition, with `errors.Is` on each guard. |
