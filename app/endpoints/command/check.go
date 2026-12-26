@@ -65,7 +65,7 @@ func check(uc CheckSolution) Command {
 			}
 			solved, err := uc.Execute(ctx, usecase.CheckSolutionInput{Puzzle: p, Scramble: scramble, Solution: solution})
 			if refused, ok := errors.AsType[*usecase.MovesError](err); ok {
-				return ephemeralReply(embed.CheckRefused(refused.Detail)), nil
+				return ephemeralReply(refused.Detail), nil
 			}
 			switch {
 			case errors.Is(err, usecase.ErrScramblerUnavailable):
