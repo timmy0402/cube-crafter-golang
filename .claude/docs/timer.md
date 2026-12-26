@@ -74,7 +74,7 @@ One transaction: `EnsureUser` → `InsertSolveTime` → `GetUserStat` (the bests
 
 ## Commands
 
-- `/stopwatch [arg]`: the option keeps Python's name, `arg` (all 11 puzzles, 3x3 when left out). Answers at once with type 4, public: "Click **Start** to begin timing. Click **Stop** when finished." and the buttons. Python deferred first; nothing here is slow.
+- `/stopwatch [arg]`: the option keeps Python's name, `arg` (all 14 puzzles, 3x3 when left out). Answers at once with type 4, public: "Click **Start** to begin timing. Click **Stop** when finished." and the buttons. Python deferred first; nothing here is slow.
 - `/scramble`: after the picture is ready, a timer is created and its buttons ride on the deferred edit. Start replaces the scramble embed with "Timer Started!", as in Python; the picture stays as an attachment, since no edit sends `attachments`.
 
 ## Testing

@@ -11,8 +11,8 @@ import (
 func TestStopwatchDefinition(t *testing.T) {
 	d := stopwatch(nil).Definition
 	arg := optionNamed(t, d, "arg")
-	if arg.Required || arg.Type != discord.OptionString || len(arg.Choices) != 11 {
-		t.Errorf("arg option = required %v, type %d, %d choices; want an optional choice of all 11 puzzles", arg.Required, arg.Type, len(arg.Choices))
+	if arg.Required || arg.Type != discord.OptionString || len(arg.Choices) != 14 {
+		t.Errorf("arg option = required %v, type %d, %d choices; want an optional choice of all 14 puzzles", arg.Required, arg.Type, len(arg.Choices))
 	}
 }
 
