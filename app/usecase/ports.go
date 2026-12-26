@@ -119,6 +119,15 @@ type MovesError struct {
 
 func (e *MovesError) Error() string { return "usecase: moves refused: " + e.Detail }
 
+// SolutionChecker tells whether moves solve a scramble. Its error is a
+// *MovesError for a scramble or a solution it refuses, and wraps
+// ErrScramblerUnavailable otherwise.
+type SolutionChecker interface {
+	// Check reports whether solution, done after scramble, leaves p solved,
+	// however it is then held.
+	Check(ctx context.Context, p puzzle.Puzzle, scramble, solution string) (solved bool, err error)
+}
+
 // Guild is a Discord server, as a leaderboard needs it.
 type Guild struct {
 	Name string

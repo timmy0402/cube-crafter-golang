@@ -52,6 +52,7 @@ type Deps struct {
 	AdjustSolve   AdjustSolve
 	GetScramble   GetScramble
 	GetSessions   GetSessions
+	CheckSolution CheckSolution
 	Leaderboard   Leaderboard
 	StartDaily    StartDaily
 	// ShowReminder and DisableReminder answer /reminder show and disable;
@@ -86,6 +87,9 @@ type (
 	GetSessions interface {
 		Execute(ctx context.Context, p puzzle.Puzzle, n int) ([]string, error)
 	}
+	CheckSolution interface {
+		Execute(ctx context.Context, in usecase.CheckSolutionInput) (solved bool, err error)
+	}
 	Leaderboard interface {
 		Execute(ctx context.Context, guildID int64) (usecase.LeaderboardResult, error)
 	}
@@ -117,6 +121,7 @@ func All(deps Deps) []Command {
 		daily(deps.StartDaily, deps.Timers),
 		oll(deps.Algorithms),
 		pll(deps.Algorithms),
+		check(deps.CheckSolution),
 	}
 }
 

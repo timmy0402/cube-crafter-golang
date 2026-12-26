@@ -60,7 +60,8 @@ const pngSignature = "\x89PNG\r\n\x1a\n"
 // ErrStopped is the cause of every call that Stop cut short or refused.
 var ErrStopped = errors.New("scrambler: stopped for shutdown")
 
-// Client calls the Scrambler. It satisfies usecase.ScrambleSource.
+// Client calls the Scrambler. It satisfies usecase.ScrambleSource and
+// usecase.SolutionChecker.
 type Client struct {
 	httpClient *http.Client
 	baseURL    *url.URL
@@ -70,7 +71,10 @@ type Client struct {
 	stop       context.CancelCauseFunc
 }
 
-var _ usecase.ScrambleSource = (*Client)(nil)
+var (
+	_ usecase.ScrambleSource  = (*Client)(nil)
+	_ usecase.SolutionChecker = (*Client)(nil)
+)
 
 // NewClient returns a client that sends its requests with httpClient to the
 // Scrambler at baseURL, a scheme and a host with no path. The Scrambler needs
@@ -229,6 +233,41 @@ func (c *Client) picture(ctx context.Context, p puzzle.Puzzle, link string) ([]b
 		return nil, err
 	}
 	return png, nil
+}
+
+// checkResponse is the body of GET /v1/puzzles/{id}/check. Solved is nil when
+// the answer doesn't hold it.
+type checkResponse struct {
+	Solved *bool `json:"solved"`
+}
+
+// Check reports whether solution, done after scramble, leaves p solved, however
+// it is then held. Moves the Scrambler refuses are a *usecase.MovesError.
+//
+// An answer that doesn't say whether it is solved is a failure: "not solved"
+// would tell the user that a right solution is wrong.
+func (c *Client) Check(ctx context.Context, p puzzle.Puzzle, scramble, solution string) (bool, error) {
+	path := "/v1/puzzles/" + p.EventID() + "/check"
+	route := "GET " + path
+	if p.EventID() == "" {
+		return false, &Error{Route: route, Err: fmt.Errorf("no event ID for %v", p)}
+	}
+	// Encode escapes a megaminx's "++", which would otherwise mean two spaces.
+	query := url.Values{"scramble": {scramble}, "solution": {solution}}
+	var r checkResponse
+	err := c.getMoves(ctx, route, path+"?"+query.Encode(), func(body io.Reader) error {
+		if err := json.UnmarshalRead(body, &r); err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		if r.Solved == nil {
+			return errors.New("the answer doesn't say whether it is solved")
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return *r.Solved, nil
 }
 
 // problemResponse is the body of a refusal (RFC 9457, application/problem+json).

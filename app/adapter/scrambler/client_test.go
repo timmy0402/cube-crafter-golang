@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -191,6 +192,80 @@ func TestScramblesNeverRefuseMoves(t *testing.T) {
 		if _, ok := errors.AsType[*usecase.MovesError](err); ok || !errors.Is(err, usecase.ErrScramblerUnavailable) {
 			t.Errorf("err = %v, want ErrScramblerUnavailable and no MovesError", err)
 		}
+	}
+}
+
+// The moves reach the Scrambler as they are: in an address, a bare "+" means a
+// space, so a megaminx's "R++" must be escaped. Its answer comes back.
+func TestCheck(t *testing.T) {
+	const (
+		scramble = "R++ D-- U'\nR-- D++ U"
+		solution = "U' D-- R++ U D++ R--"
+	)
+	for _, solved := range []bool{true, false} {
+		fake := &fakeScrambler{check: fmt.Sprintf(`{"puzzle": "minx", "solved": %v}`, solved)}
+		got, err := testClient(t, fake, 0).Check(t.Context(), puzzle.Megaminx, scramble, solution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != solved {
+			t.Errorf("solved = %v, want %v", got, solved)
+		}
+
+		requests := fake.requests()
+		if len(requests) != 1 {
+			t.Fatalf("requests = %q, want one", requests)
+		}
+		query, ok := strings.CutPrefix(requests[0], "GET /v1/puzzles/minx/check?")
+		if !ok {
+			t.Fatalf("request = %q, want a check of a megaminx", requests[0])
+		}
+		q, err := url.ParseQuery(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if q.Get("scramble") != scramble || q.Get("solution") != solution {
+			t.Errorf("checked scramble %q and solution %q, want %q and %q", q.Get("scramble"), q.Get("solution"), scramble, solution)
+		}
+	}
+}
+
+// An answer that doesn't say whether it is solved is a failure, not "not
+// solved". The error names the call without the user's moves.
+func TestCheckUnusableAnswer(t *testing.T) {
+	for _, body := range []string{`{"puzzle": "333"}`, `{"puzzle": "333", "solved": null}`, `{"solved": "yes"}`, `<html>oops</html>`, ``} {
+		t.Run(body, func(t *testing.T) {
+			fake := &fakeScrambler{check: body}
+			_, err := testClient(t, fake, 0).Check(t.Context(), puzzle.Cube3, "R U", "U' R'")
+			if !errors.Is(err, usecase.ErrScramblerUnavailable) {
+				t.Fatalf("err = %v, want ErrScramblerUnavailable", err)
+			}
+			if e, ok := errors.AsType[*Error](err); !ok || e.Route != "GET /v1/puzzles/333/check" {
+				t.Errorf("err = %#v, want a *Error whose route leaves the moves out", err)
+			}
+			if n := len(fake.requests()); n != 1 {
+				t.Errorf("sent %d requests, want 1", n)
+			}
+		})
+	}
+}
+
+func TestCheckRefusedMoves(t *testing.T) {
+	const reason = "Not a valid 3x3x3 Cube solution: move 3, M9, is unknown or can't be done there"
+	fake := &fakeScrambler{statuses: []int{400}, failure: `{"detail": "` + reason + `"}`}
+	_, err := testClient(t, fake, 0).Check(t.Context(), puzzle.Cube3, "R", "R' U M9")
+	if refused, ok := errors.AsType[*usecase.MovesError](err); !ok || refused.Detail != reason {
+		t.Errorf("err = %v, want a MovesError with the Scrambler's reason", err)
+	}
+}
+
+func TestCheckInvalidPuzzle(t *testing.T) {
+	fake := &fakeScrambler{check: `{"solved": true}`}
+	if _, err := testClient(t, fake, 0).Check(t.Context(), puzzle.Puzzle(0), "R", "R'"); !errors.Is(err, usecase.ErrScramblerUnavailable) {
+		t.Errorf("err = %v, want ErrScramblerUnavailable", err)
+	}
+	if n := len(fake.requests()); n != 0 {
+		t.Errorf("sent %d requests, want 0", n)
 	}
 }
 
