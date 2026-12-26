@@ -17,10 +17,18 @@ import (
 	"cubecrafter/app/domain/solve"
 )
 
-// IdleTimeout is how long a timer waits for its owner's next click. Each click
-// that changes the timer starts the wait again, so it measures idle time, not
-// the timer's age.
+// IdleTimeout is how long a timer that isn't running waits for its owner's next
+// click. Each click that changes the timer starts the wait again, so it
+// measures idle time, not the timer's age.
 const IdleTimeout = 360 * time.Second
+
+// RunningTimeout is how long a running timer waits for Stop. Nobody clicks in
+// the middle of a solve, so it is also the longest solve a timer can measure.
+//
+// It is close to the most possible: the edit that marks a timer as timed out
+// uses the token of the Start click, which Discord accepts for 15 minutes, and
+// that edit may take up to 30 s (component's timeoutEditLimit).
+const RunningTimeout = 14 * time.Minute
 
 // State is where a timer is between showing and saving.
 type State uint8
@@ -86,7 +94,7 @@ type Click struct {
 // Store holds the timers. Its methods are safe to call from several
 // goroutines.
 type Store struct {
-	timeout  time.Duration
+	timeout  time.Duration // the wait in every state but Running
 	onExpire func(Timer)
 
 	mu     sync.Mutex
@@ -101,8 +109,9 @@ type entry struct {
 }
 
 // NewStore returns an empty store whose timers time out after timeout with no
-// click. onExpire is called with each timer that times out, after it has left
-// the store, on a goroutine of its own. It may be nil.
+// click, or after RunningTimeout while they are running. onExpire is called
+// with each timer that times out, after it has left the store, on a goroutine
+// of its own. It may be nil.
 func NewStore(timeout time.Duration, onExpire func(Timer)) *Store {
 	return &Store{timeout: timeout, onExpire: onExpire, timers: make(map[string]*entry)}
 }
@@ -281,14 +290,20 @@ func (s *Store) click(id string, c Click, remove bool, change func(*Timer) error
 	return t, nil
 }
 
-// restart starts the idle wait of e again. s.mu must be held.
+// restart starts the idle wait of e again, as long as its state allows:
+// RunningTimeout while it is running, the store's timeout otherwise. s.mu must
+// be held.
 func (s *Store) restart(e *entry) {
 	if e.idle != nil {
 		e.idle.Stop()
 	}
 	e.gen++
 	id, gen := e.t.ID, e.gen
-	e.idle = time.AfterFunc(s.timeout, func() { s.expire(id, gen) })
+	wait := s.timeout
+	if e.t.State == Running {
+		wait = RunningTimeout
+	}
+	e.idle = time.AfterFunc(wait, func() { s.expire(id, gen) })
 }
 
 // remove takes e out of the store. s.mu must be held.

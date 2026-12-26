@@ -65,7 +65,7 @@ The other half of the Build Plan's guard, "`app/usecase` never imports an adapte
 | `Cube3OH` | `3x3OH` | `3x3 one-handed` | `333oh` | 0 | false |
 | `Cube3BLD` | `3x3BLD` | `3x3 blindfolded` | `333bf` | 0 | false |
 
-The last three were added on 2026-12-26, when the API began to offer them; the Python bot never had them. One-handed and blindfolded are WCA events on a 3x3, kept as puzzles of their own so that their times and bests stay apart from normal 3x3 solves. They are the new events whose solves are timed and usually fit in the timer's 6 idle minutes (`timer.md`), which 4x4 and 5x5 blindfolded often don't. A blindfolded solve is timed from Start, memorising included, and gets an Ao5 and Ao12 like every puzzle.
+The last three were added on 2026-12-26, when the API began to offer them; the Python bot never had them. One-handed and blindfolded are WCA events on a 3x3, kept as puzzles of their own so that their times and bests stay apart from normal 3x3 solves. They are the new events whose solves are timed and usually fit in the 14 minutes a running timer waits for Stop (`timer.md`), which 4x4 and 5x5 blindfolded often don't. A blindfolded solve is timed from Start, memorising included, and gets an Ao5 and Ao12 like every puzzle.
 
 - **`Key`** is what `puzzle_type` stores and what a command option sends. `Parse(key)` reverses it, matching exactly (`"3X3"`, `"333"` and `"pyraminx"` are all `ErrUnknown`). `String()` returns the key, or `Puzzle(n)` for an invalid value.
 - **`Name`** is the label shown in command choices. The Python bot's embeds show the key (`PYRA`), not the label.
