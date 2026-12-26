@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 
 	"cubecrafter/app/adapter/discord"
@@ -349,10 +351,78 @@ func TestRouterDeferFails(t *testing.T) {
 	}
 }
 
-// Outside a handler the router runs, Defer does nothing.
+// DeferPrivate sends a type 5 only the user sees. Discord keeps that for every
+// reply after it, so each one goes out as a plain edit and none is logged as
+// shown to everyone.
+func TestRouterDeferPrivate(t *testing.T) {
+	tests := []struct {
+		name  string
+		reply *discord.InteractionCallbackRequest
+		err   error
+		want  string
+	}{
+		{"a reply", contentReply("F U2 R'"), nil, "F U2 R'"},
+		{"an ephemeral reply", ephemeral("only for you"), nil, "only for you"},
+		{"an error", nil, errors.New("scrambler down"), embed.CommandFailed},
+		{"an error with a reply", contentReply("try later"), errors.New("scrambler down"), "try later"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			responder := &fakeResponder{}
+			var logged strings.Builder
+			r := NewRouter(responder, slog.New(slog.NewTextHandler(&logged, nil)))
+			r.Command("solve", func(ctx context.Context, _ *discord.Interaction) (*discord.InteractionCallbackRequest, error) {
+				if err := DeferPrivate(ctx); err != nil {
+					t.Errorf("DeferPrivate = %v, want nil", err)
+				}
+				return tt.reply, tt.err
+			})
+
+			r.HandleEvent(t.Context(), commandEvent(`{"id": "1", "name": "solve", "type": 1}`))
+
+			if got := responder.order(); !slices.Equal(got, []string{"callback 5", "edit"}) {
+				t.Fatalf("calls = %q, want the deferral then an edit", got)
+			}
+			if data := responder.onlyReply(t).reply.Data; data == nil || data.Flags != discord.MessageFlagEphemeral {
+				t.Errorf("deferral's data = %+v, want only the ephemeral flag", data)
+			}
+			if msg := responder.onlyEdit(t).msg; msg.Content != tt.want || msg.Flags != 0 {
+				t.Errorf("edit = %+v, want %q with no flags", msg, tt.want)
+			}
+			if strings.Contains(logged.String(), "shown to everyone") {
+				t.Errorf("logged %q, want no warning that a private reply is public", logged.String())
+			}
+		})
+	}
+}
+
+// The first deferral decides who sees the reply.
+func TestRouterDeferPrivateAfterDefer(t *testing.T) {
+	responder := &fakeResponder{}
+	r := NewRouter(responder, discardLogger())
+	r.Command("solve", func(ctx context.Context, _ *discord.Interaction) (*discord.InteractionCallbackRequest, error) {
+		_ = Defer(ctx)
+		_ = DeferPrivate(ctx)
+		return contentReply("done"), nil
+	})
+
+	r.HandleEvent(t.Context(), commandEvent(`{"id": "1", "name": "solve", "type": 1}`))
+
+	if got := responder.order(); !slices.Equal(got, []string{"callback 5", "edit"}) {
+		t.Fatalf("calls = %q, want one deferral then an edit", got)
+	}
+	if data := responder.onlyReply(t).reply.Data; data != nil {
+		t.Errorf("deferral's data = %+v, want none: it is public", data)
+	}
+}
+
+// Outside a handler the router runs, Defer and DeferPrivate do nothing.
 func TestDeferOutsideRouter(t *testing.T) {
 	if err := Defer(t.Context()); err != nil {
 		t.Errorf("Defer = %v, want nil", err)
+	}
+	if err := DeferPrivate(t.Context()); err != nil {
+		t.Errorf("DeferPrivate = %v, want nil", err)
 	}
 }
 

@@ -22,6 +22,11 @@ func TestInteractionCallbackRequestJSON(t *testing.T) {
 			`{"type":6}`,
 		},
 		{
+			"private deferral",
+			InteractionCallbackRequest{Type: CallbackDeferredChannelMessage, Data: &MessageRequest{Flags: MessageFlagEphemeral}},
+			`{"type":5,"data":{"flags":64}}`,
+		},
+		{
 			"modal",
 			InteractionCallbackRequest{Type: CallbackModal, Modal: &ModalRequest{
 				CustomID: "reminder/custom",

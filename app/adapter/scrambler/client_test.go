@@ -136,6 +136,64 @@ func TestDoesNotRetryClientErrors(t *testing.T) {
 	}
 }
 
+// Only a 400 that says why is a refusal of the user's moves. Every other
+// failure is the Scrambler's or the request's, and a 400 is never sent again.
+func TestGetMovesRefused(t *testing.T) {
+	const reason = "Not a valid 3x3x3 Cube scramble: move 3, Q, is unknown or can't be done there"
+	long := strings.Repeat("Q", 5000)
+	tests := []struct {
+		name     string
+		status   int
+		body     string
+		detail   string // of the MovesError; empty when the error is an *Error
+		requests int
+	}{
+		{"a 400 with a detail", 400, `{"detail": "` + reason + `", "status": 400, "title": "Bad Request"}`, reason, 1},
+		{"a detail longer than an Error repeats", 400, `{"detail": "` + long + `"}`, long, 1},
+		{"a 400 without a detail", 400, `{"status": 400, "error": "Bad Request", "path": "/v1/puzzles/333/solution"}`, "", 1},
+		{"a 400 with a blank detail", 400, `{"detail": " "}`, "", 1},
+		{"a 400 that isn't JSON", 400, "<html>oops</html>", "", 1},
+		{"a 404 with a detail", 404, `{"detail": "There is no puzzle 334."}`, "", 1},
+		{"a 503 with a detail", 503, `{"detail": "busy"}`, "", 6},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &fakeScrambler{statuses: slices.Repeat([]int{tt.status}, 10), failure: tt.body}
+			err := testClient(t, fake, 0).getMoves(t.Context(), "GET /moves", "/moves?scramble=R+U+Q", func(io.Reader) error {
+				t.Error("a failed answer was decoded")
+				return nil
+			})
+			moves, refused := errors.AsType[*usecase.MovesError](err)
+			if refused != (tt.detail != "") {
+				t.Fatalf("err = %v, want a MovesError: %v", err, tt.detail != "")
+			}
+			if refused && moves.Detail != tt.detail {
+				t.Errorf("detail = %q, want %q", moves.Detail, tt.detail)
+			}
+			if errors.Is(err, usecase.ErrScramblerUnavailable) == refused {
+				t.Errorf("err = %v, want it to match ErrScramblerUnavailable only when no moves are refused", err)
+			}
+			if n := len(fake.requests()); n != tt.requests {
+				t.Errorf("sent %d requests, want %d", n, tt.requests)
+			}
+		})
+	}
+}
+
+// One and Many send no moves of a user's, so a 400 with a detail is a failure
+// like any other.
+func TestScramblesNeverRefuseMoves(t *testing.T) {
+	fake := &fakeScrambler{statuses: []int{400, 400}, failure: `{"detail": "count must be between 1 and 25"}`}
+	c := testClient(t, fake, 0)
+	_, oneErr := c.One(t.Context(), puzzle.Cube3)
+	_, manyErr := c.Many(t.Context(), puzzle.Cube3, 5)
+	for _, err := range []error{oneErr, manyErr} {
+		if _, ok := errors.AsType[*usecase.MovesError](err); ok || !errors.Is(err, usecase.ErrScramblerUnavailable) {
+			t.Errorf("err = %v, want ErrScramblerUnavailable and no MovesError", err)
+		}
+	}
+}
+
 func TestRetriesFailedConnections(t *testing.T) {
 	var calls atomic.Int32
 	c := clientFor(t, &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {

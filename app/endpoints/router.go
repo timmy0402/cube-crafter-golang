@@ -57,26 +57,27 @@ type (
 // deferral acknowledges one interaction with a "thinking…" reply, at most
 // once.
 type deferral struct {
-	send func() error
+	send func(private bool) error
 
-	mu   sync.Mutex
-	done bool  // send was called
-	err  error // what it returned
+	mu      sync.Mutex
+	done    bool  // send was called
+	private bool  // only the user sees the reply
+	err     error // what send returned
 }
 
-func (d *deferral) do() error {
+func (d *deferral) do(private bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if !d.done {
-		d.done, d.err = true, d.send()
+		d.done, d.private, d.err = true, private, d.send(private)
 	}
 	return d.err
 }
 
-func (d *deferral) state() (deferred bool, err error) {
+func (d *deferral) state() (deferred, private bool, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.done, d.err
+	return d.done, d.private, d.err
 }
 
 // Defer acknowledges the interaction being handled at once, for a handler
@@ -92,12 +93,23 @@ func (d *deferral) state() (deferred bool, err error) {
 // deferral set. So a handler refuses with an ephemeral reply before it
 // defers, and the router's own error reply after a deferral is public. A
 // modal can't follow a deferral.
-func Defer(ctx context.Context) error {
+func Defer(ctx context.Context) error { return deferReply(ctx, false) }
+
+// DeferPrivate is Defer for a command whose answer only its user may see. It
+// shows them a private "thinking…", and every reply after it stays private,
+// flagged ephemeral or not, the router's own error reply included. So a
+// refusal the handler can only make after the slow part stays private too.
+//
+// The first deferral decides: after Defer, DeferPrivate changes nothing. A
+// message sent with FollowUp has its own visibility.
+func DeferPrivate(ctx context.Context) error { return deferReply(ctx, true) }
+
+func deferReply(ctx context.Context, private bool) error {
 	d, ok := ctx.Value(deferKey{}).(*deferral)
 	if !ok {
 		return nil
 	}
-	return d.do()
+	return d.do(private)
 }
 
 // followups holds the messages a handler asked to send after its reply.
@@ -247,7 +259,7 @@ type route struct {
 	found     bool
 	values    map[string]string    // a component route's PathValues
 	unknown   string               // the reply when there is no handler
-	deferType discord.CallbackType // the callback Defer sends
+	deferType discord.CallbackType // the callback Defer sends; DeferPrivate's is always a type 5
 }
 
 // route finds the handler of in. ok is false for an interaction type the
@@ -295,8 +307,15 @@ func (r *Router) handle(ctx context.Context, in *discord.Interaction) {
 	}
 	start := time.Now()
 
-	d := &deferral{send: func() error {
-		return r.responder.RespondInteraction(ctx, in.ID, in.Token, discord.InteractionCallbackRequest{Type: rt.deferType})
+	d := &deferral{send: func(private bool) error {
+		cb := discord.InteractionCallbackRequest{Type: rt.deferType}
+		if private {
+			cb = discord.InteractionCallbackRequest{
+				Type: discord.CallbackDeferredChannelMessage,
+				Data: &discord.MessageRequest{Flags: discord.MessageFlagEphemeral},
+			}
+		}
+		return r.responder.RespondInteraction(ctx, in.ID, in.Token, cb)
 	}}
 	follow := &followups{}
 	var (
@@ -326,7 +345,7 @@ func (r *Router) handle(ctx context.Context, in *discord.Interaction) {
 		}
 	}
 
-	deferred, err := d.state()
+	deferred, private, err := d.state()
 	switch {
 	case !deferred:
 		err = r.responder.RespondInteraction(ctx, in.ID, in.Token, *reply)
@@ -337,8 +356,9 @@ func (r *Router) handle(ctx context.Context, in *discord.Interaction) {
 		return
 	case reply.Data != nil:
 		msg := *reply.Data
+		// An edit can't set the flag: the deferral has decided who sees it.
 		if msg.Flags&discord.MessageFlagEphemeral != 0 {
-			if !failed {
+			if !failed && !private {
 				log.Warn("endpoints: ephemeral reply after a deferral is shown to everyone")
 			}
 			msg.Flags &^= discord.MessageFlagEphemeral

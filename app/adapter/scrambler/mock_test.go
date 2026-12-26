@@ -1,6 +1,7 @@
 package scrambler
 
 import (
+	"cmp"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -31,11 +32,13 @@ func fixture(t *testing.T, name string) string {
 
 // fakeScrambler answers a request for scrambles with scrambles, and one for a
 // picture with picture. It gives its first requests the statuses in statuses,
-// in order, and every later one a 200.
+// in order, and every later one a 200. A failed answer's body is failure, or
+// "upstream trouble" when that is empty.
 type fakeScrambler struct {
 	scrambles string
 	picture   string
 	statuses  []int
+	failure   string
 
 	mu   sync.Mutex
 	urls []string // the path and query of each request
@@ -49,7 +52,7 @@ func (f *fakeScrambler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if n < len(f.statuses) && f.statuses[n] != http.StatusOK {
 		w.WriteHeader(f.statuses[n])
-		w.Write([]byte("upstream trouble"))
+		w.Write([]byte(cmp.Or(f.failure, "upstream trouble")))
 		return
 	}
 	if strings.HasSuffix(r.URL.Path, "/image.png") {

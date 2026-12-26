@@ -109,6 +109,16 @@ type ScrambleSource interface {
 	Many(ctx context.Context, p puzzle.Puzzle, n int) ([]string, error)
 }
 
+// MovesError is returned for moves a user gave that the Scrambler refuses, such
+// as a typo. The Scrambler works, so it doesn't match ErrScramblerUnavailable.
+type MovesError struct {
+	// Detail is the Scrambler's reason, a sentence to show the user. It repeats
+	// the move it is about, so it can be about as long as the moves were.
+	Detail string
+}
+
+func (e *MovesError) Error() string { return "usecase: moves refused: " + e.Detail }
+
 // Guild is a Discord server, as a leaderboard needs it.
 type Guild struct {
 	Name string

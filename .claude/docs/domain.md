@@ -27,6 +27,7 @@ Reference behaviour, in the Python bot at `..\cube-crafter`:
 | `app/domain/domain.go` | Package doc only: states the import rule. |
 | `app/domain/domain_test.go` | The import guard: `allowedImport`, `TestAllowedImport`, `TestImportsOnlyStdlib`. |
 | `app/domain/puzzle/puzzle.go` | `Puzzle`, its 11 constants, the `infos` table, `All`, `Parse`, `ErrUnknown`. Package doc. |
+| `app/domain/puzzle/moves.go` | `CleanMoves`: turns the curly apostrophes and prime sign (`’ ‘ ′`) that phones type into `'`. It doesn't check the moves; the Scrambler does. |
 | `app/domain/solve/attempt.go` | `Centisecond`, `Attempt`, `NewAttempt`, `Effective`, `WithPlus2`, `WithDNF`, the errors. Package doc. |
 | `app/domain/solve/penalty.go` | `Penalty`, its three constants, `String`, `ParsePenalty`, `ErrUnknownPenalty`. |
 | `app/domain/solve/average.go` | `Mean`, `AverageOf`, `roundedMean`. |
@@ -213,6 +214,7 @@ No database, no network, no `TEST_DATABASE_URL`.
 |---|---|
 | `domain_test.go` | The guard's rule on stdlib, domain (including the root `app/domain`, but not `app/domainx`), adapter, use-case, third-party and `C` paths; the walk over the real files. |
 | `puzzle/puzzle_test.go` | `All` order; every puzzle's key, name, cap and `IsNxN` against `_constants.py`, and its WCA event ID; `Parse` round trip and exact matching; invalid values. |
+| `puzzle/moves_test.go` | `CleanMoves`: each of the three characters, moves already plain, line breaks kept. |
 | `solve/penalty_test.go` | The stored strings; `ParsePenalty` round trip; strict rejection (`""`, `completed`, `dnf`, `"+2 "`). |
 | `solve/attempt_test.go` | `NewAttempt` truncation and both errors; `Effective` for each penalty; every `WithPlus2`/`WithDNF` transition, with `errors.Is` on each guard. |
 | `solve/average_test.go` | Every `test_wca_avg.py` case; `n < 3`; a +2 counting as `Raw + 2`; rounding at a third, two thirds and exactly half a centisecond; input never modified. |
