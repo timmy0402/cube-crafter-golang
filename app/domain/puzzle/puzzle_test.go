@@ -19,23 +19,23 @@ func TestAll(t *testing.T) {
 
 func TestPuzzleInfo(t *testing.T) {
 	tests := []struct {
-		p            Puzzle
-		key, name    string
-		scrambleCode string
-		sessionsCap  int
-		nxn          bool
+		p           Puzzle
+		key, name   string
+		eventID     string
+		sessionsCap int
+		nxn         bool
 	}{
-		{Cube2, "2x2", "2x2", "TWO", 10, true},
-		{Cube3, "3x3", "3x3", "THREE", 10, true},
-		{Cube4, "4x4", "4x4", "FOUR", 10, true},
-		{Cube5, "5x5", "5x5", "FIVE", 7, true},
-		{Cube6, "6x6", "6x6", "SIX", 6, true},
-		{Cube7, "7x7", "7x7", "SEVEN", 5, true},
-		{Pyraminx, "PYRA", "pyraminx", "PYRA", 0, false},
-		{Square1, "SQ1", "square1", "SQ1", 0, false},
-		{Megaminx, "MEGA", "megaminx", "MEGA", 0, false},
-		{Skewb, "SKEWB", "skewb", "SKEWB", 0, false},
-		{Clock, "CLOCK", "clock", "CLOCK", 0, false},
+		{Cube2, "2x2", "2x2", "222", 10, true},
+		{Cube3, "3x3", "3x3", "333", 10, true},
+		{Cube4, "4x4", "4x4", "444", 10, true},
+		{Cube5, "5x5", "5x5", "555", 7, true},
+		{Cube6, "6x6", "6x6", "666", 6, true},
+		{Cube7, "7x7", "7x7", "777", 5, true},
+		{Pyraminx, "PYRA", "pyraminx", "pyram", 0, false},
+		{Square1, "SQ1", "square1", "sq1", 0, false},
+		{Megaminx, "MEGA", "megaminx", "minx", 0, false},
+		{Skewb, "SKEWB", "skewb", "skewb", 0, false},
+		{Clock, "CLOCK", "clock", "clock", 0, false},
 	}
 	if len(tests) != len(All()) {
 		t.Fatalf("table has %d puzzles, All() has %d", len(tests), len(All()))
@@ -48,8 +48,8 @@ func TestPuzzleInfo(t *testing.T) {
 			if tt.p.Name() != tt.name {
 				t.Errorf("Name() = %q, want %q", tt.p.Name(), tt.name)
 			}
-			if tt.p.ScrambleCode() != tt.scrambleCode {
-				t.Errorf("ScrambleCode() = %q, want %q", tt.p.ScrambleCode(), tt.scrambleCode)
+			if tt.p.EventID() != tt.eventID {
+				t.Errorf("EventID() = %q, want %q", tt.p.EventID(), tt.eventID)
 			}
 			if tt.p.SessionsCap() != tt.sessionsCap {
 				t.Errorf("SessionsCap() = %d, want %d", tt.p.SessionsCap(), tt.sessionsCap)
@@ -68,9 +68,9 @@ func TestParse(t *testing.T) {
 			t.Errorf("Parse(%q) = %v, %v; want %v", p.Key(), got, err, p)
 		}
 	}
-	// Keys are matched exactly: the display name and the Scrambler code are
+	// Keys are matched exactly: the display name and the event ID are
 	// not keys.
-	for _, key := range []string{"", "3X3", "THREE", "pyraminx", "Puzzle(0)"} {
+	for _, key := range []string{"", "3X3", "333", "pyraminx", "Puzzle(0)"} {
 		if _, err := Parse(key); !errors.Is(err, ErrUnknown) {
 			t.Errorf("Parse(%q) error = %v, want ErrUnknown", key, err)
 		}
@@ -79,7 +79,7 @@ func TestParse(t *testing.T) {
 
 func TestInvalidPuzzle(t *testing.T) {
 	for _, p := range []Puzzle{0, Clock + 1, 255} {
-		if p.Key() != "" || p.Name() != "" || p.ScrambleCode() != "" || p.SessionsCap() != 0 || p.IsNxN() {
+		if p.Key() != "" || p.Name() != "" || p.EventID() != "" || p.SessionsCap() != 0 || p.IsNxN() {
 			t.Errorf("Puzzle(%d) has info, want none", uint8(p))
 		}
 	}

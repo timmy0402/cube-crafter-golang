@@ -1,75 +1,62 @@
 # Scrambler and the scramble picture
 
-`/scramble` and `/sessions` get their scrambles from the **Scrambler**, an Azure Function behind API Management. `app/adapter/scrambler` is its client, and `app/adapter/imaging` turns the picture it returns into the one the bot sends. The daily scramble job (phase 6, `jobs.md`) uses the same client, through `usecase.GenerateDailyScramble`: its 60 s timeout covers a cold start at midnight, and a failure is tried again every 5 minutes.
+`/scramble`, `/sessions` and the daily scramble job (`jobs.md`) get their scrambles from the **Scrambler**: the [Cube Crafter API](https://github.com/timmy0402/cube-crafter-api), a separate project at `https://api.cubecrafter.app`, with its documentation at `/docs`. `app/adapter/scrambler` is its client.
+
+Until 2026-12-25 the Scrambler was an Azure Function with other routes, puzzle codes (`THREE`) and small pictures, which `app/adapter/imaging` enlarged. Both the old client and that package are gone; the git history has them.
 
 ## Files
 
 | File | Contents |
 |---|---|
-| `app/usecase/ports.go` | `ScrambleSource` (`One`, `Many`), `Scramble{Text, Image}` (`Image` is the base64 PNG, as `challenge.Daily.Image` stores it), `ErrScramblerUnavailable`. |
+| `app/usecase/ports.go` | `ScrambleSource` (`One`, `Many`), `Scramble{Text, Image}` (`Image` is the PNG in base64, as `challenge.Daily.Image` and the database hold it), `ErrScramblerUnavailable`. |
 | `app/usecase/scramble.go` | `GetScramble` (passes `One` through) and `GetSessions` (calls `p.CheckSessions(n)` before `Many`). |
-| `app/domain/puzzle/puzzle.go` | `CheckSessions(n)`: `ErrNoSessions`, `ErrTooFewScrambles`, `ErrTooManyScrambles`. `MaxSessionsCap()` (10), the `count` option's maximum. |
+| `app/domain/puzzle/puzzle.go` | `EventID()`: the WCA event ID (`333`, `minx`), which the API names puzzles by. `CheckSessions(n)`: `ErrNoSessions`, `ErrTooFewScrambles`, `ErrTooManyScrambles`. `MaxSessionsCap()` (10), the `count` option's maximum. |
 | `app/adapter/scrambler/client.go` | `Client`, `NewClient`, `Timeout`, the typed `*Error`, `One`, `Many`, the retry loop. |
-| `app/adapter/imaging/imaging.go` | `Prepare(b64)`: decode, scale to 500×300, contrast ×2, encode. `raiseContrast`, `luma`. |
-| `app/endpoints/command/scramble.go`, `sessions.go` | The two commands (see router.md, Deferral). |
+| `app/platform/config/config.go` | `ScramblerConfig.URL()`: the API's address, from `scrambler.base_url` (config.md). |
+| `app/endpoints/command/scramble.go`, `sessions.go`, `daily.go` | The commands (see router.md, Deferral). `pictureFile` (`command.go`) decodes the picture for upload. |
 
 ## The API
 
-Base URL `https://scrambler-api-apim.azure-api.net/scrambler-api`. No key.
+No key. The address is `scrambler.base_url`, or the public one when that is empty. The public one allows a client 60 requests a minute and 4 at once, then answers 429. A bot that can reach the API's container calls it directly, without those limits. The bot logs the address at start: `msg="scrambles come from" url=…`.
 
-| Call | Query | Response |
-|---|---|---|
-| `GET /GetScramble` | `puzzle` = `Puzzle.ScrambleCode()` (`THREE`, `PYRA`, …) | `{"puzzle", "scramble", "image"}`. `image` is a base64 **PNG** (RGBA, 130×98 for 3x3 up to 304×146 for megaminx). A megaminx `scramble` spans several lines. |
-| `GET /GetRelay` | `puzzle`, `count` | `{"puzzle", "count", "scrambles": [...]}`, text only. |
+| Call | Response |
+|---|---|
+| `GET /v1/puzzles/{id}/scrambles?count=n` (1–25) | `{"puzzle", "scrambles": [{"scramble", "images": {"svg", "png"}}]}`. The images are links relative to the address. A megaminx `scramble` spans several lines. |
+| `GET /v1/puzzles/{id}/image.png?scramble=…&width=…` | The PNG, drawn when asked for. The height follows from the puzzle's shape. |
 
-`testdata/get_scramble.json` and `get_relay.json` are real responses, saved on 2026-12-13.
+Errors are `application/problem+json`, except the 429, which is plain text.
 
 ## The client
 
-- **Timeout 60 s per request** (`scrambler.Timeout`, set in `cmd/main.go`). On 2026-12-13 the first call after a quiet spell took **26.9 s** (the Function starting) and the next ones 0.3–0.6 s. Build Plan 8 said 10 s, which would fail every cold start. Both commands defer, so the token's 15 minutes allow the wait.
-- **Retries:** two, after a 5xx or a failed connection, waiting 250 ms then 500 ms. The waits end early if `ctx` is cancelled. A 4xx (our request is wrong), a **timeout** (another 60 s would double the wait), bad JSON and an empty answer are not retried.
-- **Errors** are a `*scrambler.Error{Route, Status, Err}`, such as `scrambler: GET /GetScramble?puzzle=THREE: 503 Service Unavailable: …`. `Unwrap` returns the cause **and** `usecase.ErrScramblerUnavailable`, so handlers match the sentinel with `errors.Is` while the log keeps the details. The route holds no secret, so it is logged as it is.
-- **An unusable answer is a failure.** `One` needs both a scramble and an image. `Many` needs **exactly n scrambles, none blank** (only spaces counts as blank): fewer would give the user less than they asked for, and blank ones would make `/sessions` edit in a message of blank lines, which Discord would likely refuse as empty (not checked against Discord), leaving "thinking…" stuck. Each is a `*scrambler.Error` with status 200, so the user sees "Failed to retrieve scramble" and the log says why. The Python bot sent whatever came back. Added 2026-12-13 after a review (finding 9).
-- **An invalid puzzle** (no scramble code) fails without a request.
+- **`One` sends two requests**: a scramble, then the picture at the link the answer gives. The link is used **as it is**, with `&width=` added. It holds the whole scramble, and a megaminx one has `++` and line breaks: a link built by hand easily asks for another scramble, since a bare `+` means a space.
+- **`Many` sends one** and ignores the links.
+- **At most two calls of `Many` run at once** (`maxRunningMany`), for the whole bot, whoever they are for. A third waits for its turn, so its user sees "thinking…" for longer, and nobody is refused. The API works on 8 requests at a time on one CPU, and ten 4x4 scrambles take seconds, so eight large `/sessions` would otherwise make every `/scramble` fail for half a minute. `One` never waits. The wait doesn't count towards the timeout, and it ends when `ctx` is cancelled or at `Stop`. What it doesn't prevent: one user's many `/sessions` still hold up other people's `/sessions`. There is no limit per user.
+- **Width:** 500 px, 250 for Square-1, whose picture is twice as high as it is wide (`pictureWidth`, `square1PictureWidth`). The bot sends the picture as it comes: 3–65 KB, with a transparent background.
+- **Timeout 30 s per request** (`scrambler.Timeout`, set in `cmd/main.go`). The slowest request the bot sends, ten 4x4 scrambles, took 4–8 s alone and 12 s beside two others on 2026-12-25; the API runs on one CPU. Everything that asks for scrambles can wait: both commands defer, and `/daily` reads a stored one.
+- **Retries:** five, after a 5xx or a failed connection, waiting 0.5, 1, 2, 4 and 8 s: 15.5 s in all. The API is one container, away whenever a new version of it is deployed: the old one finishes its running requests first (at most 20 s, usually well under one), then the new one starts (about 5 s on the PC), and without the waits each `/scramble` in that gap would fail. The price is a slower "Failed to retrieve scramble" when it is really down. The waits end early if `ctx` is cancelled. A 4xx (our request is wrong, or the public limit), a **timeout** (another wait as long), and an unusable answer are not retried. Each of `One`'s two requests has its own retries, so a failed picture doesn't throw the scramble away.
+- **Errors** are a `*scrambler.Error{Route, Status, Err}`, such as `scrambler: GET /v1/puzzles/333/scrambles?count=1: 503 Service Unavailable: …`. `Unwrap` returns the cause **and** `usecase.ErrScramblerUnavailable`, so handlers match the sentinel with `errors.Is` while the log keeps the details. A picture's route leaves the scramble out.
+- **An unusable answer is a failure.** There must be **exactly n scrambles, none blank** (only spaces counts as blank): fewer would give the user less than they asked for, and blank ones would make `/sessions` edit in a message of blank lines, which Discord would likely refuse as empty (not checked against Discord), leaving "thinking…" stuck. `One` also needs a link, and a picture that starts like a PNG: the daily job stores what it gets, so a bad picture would be shown in `/daily` all day, while a failure is tried again 5 minutes later.
+- **An invalid puzzle** (no event ID) fails without a request.
 - At most 1 MiB of a response is read.
 
 ### Shutdown: `Stop`
 
-Handlers get a context that shutdown doesn't cancel, so their replies still go out (gateway.md, Shutdown). A Scrambler call can therefore outlive the gateway's `ShutdownGrace` (20 s) and leave a public "thinking…" that never resolves. `Client.Stop()` prevents that: it cuts short every call in flight and makes later calls fail at once, with an error that wraps `ErrStopped` and `usecase.ErrScramblerUnavailable`. `cmd/main.go` calls it **15 s** after SIGTERM (`callCutoff`, which also stops `/leaderboard`'s member fetches through `discord.MemberCache.Stop`; router.md, "Server members"), so the command still answers "Failed to retrieve scramble" with an edit, about 0.5 s, before the grace ends. `get` watches the stop with `context.AfterFunc` on a per-call `WithCancelCause` context, and errors carry the cause (`ErrStopped`, not a bare `context canceled`). Added 2026-12-13 after a review, when the host was to be Azure Container Apps (SIGKILL 30 s after SIGTERM). The bot now runs in Docker on a Lightsail instance, stopped with `docker stop -t 35` (`deploy/lightsail/deploy.sh`), so the whole shutdown, at most 30 s, still ends before the kill.
+Handlers get a context that shutdown doesn't cancel, so their replies still go out (gateway.md, Shutdown). A Scrambler call can therefore outlive the gateway's `ShutdownGrace` (20 s) and leave a public "thinking…" that never resolves. `Client.Stop()` prevents that: it cuts short every call in flight and makes later calls fail at once, with an error that wraps `ErrStopped` and `usecase.ErrScramblerUnavailable`. `cmd/main.go` calls it **15 s** after SIGTERM (`callCutoff`, which also stops `/leaderboard`'s member fetches through `discord.MemberCache.Stop`; router.md, "Server members"), so the command still answers "Failed to retrieve scramble" with an edit, about 0.5 s, before the grace ends. `get` watches the stop with `context.AfterFunc` on a per-call `WithCancelCause` context, and errors carry the cause (`ErrStopped`, not a bare `context canceled`). The bot runs in Docker, stopped with `docker stop -t 35` (`deploy/lightsail/deploy.sh`), so the whole shutdown, at most 30 s, ends before the kill.
 
 The handlers answer `ErrScramblerUnavailable` with `embed.ScrambleFailed` ("Failed to retrieve scramble. Please try again later."), public because it comes after the deferral, and return the error with it so the router logs it.
-
-## The picture
-
-`imaging.Prepare` does what the Python bot's `process_scramble_image` does with Pillow:
-
-1. Decode the base64 and the PNG.
-2. **Scale to 500×300** with `golang.org/x/image/draw.CatmullRom`, Pillow's default bicubic for RGBA (a = −0.5). Two things match Pillow:
-   - The scaling works in **premultiplied** colour (`image.RGBA`), as Pillow converts RGBA to RGBa to resize, so transparent pixels don't bleed.
-   - It runs as **two passes, width then height, with an 8-bit image between them**. Pillow clips the first pass to 0–255 before the second. One `Scale` call keeps the overshoot at sharp edges, and that put 70 pixels of the 3x3 picture more than 16 levels off.
-3. **Contrast ×2** on straight (non-premultiplied) colour: `mean` is the mean grey over every pixel, `(19595R + 38470G + 7471B + 0x8000) >> 16`, rounded half up, and each of R, G and B becomes `clamp(mean + 2·(c − mean))`. Alpha is unchanged. That is `ImageEnhance.Contrast(img).enhance(2)`: a blend toward a grey image whose alpha is the picture's own.
-4. Encode as PNG.
-
-The aspect ratio isn't kept (a 130×98 picture becomes 500×300), as in Python. A picture that can't be decoded fails `/scramble` with an error: it means the API changed.
 
 ## Tests
 
 ```sh
-go test ./app/adapter/scrambler/ ./app/adapter/imaging/ ./app/usecase/ ./app/domain/puzzle/
+go test ./app/adapter/scrambler/ ./app/usecase/ ./app/domain/puzzle/ ./app/endpoints/command/
 ```
 
 | File | Covers |
 |---|---|
-| `scrambler/client_test.go` | Path and query of both calls; decoding the saved responses; 500, 503, 200 succeeds after 3 requests; three 502s fail after 3, with status, route and body in the error; a 400 sent once; a failed connection retried twice; a timeout sent once, matched with `errors.Is(err, context.DeadlineExceeded)` because net/http returns either its "Client.Timeout exceeded" error or a bare "context deadline exceeded" depending on which fires first (a check on the word "Timeout" failed about 1 run in 100); cancelling during the backoff; bad JSON, no scramble, no image; `Many` with no scrambles, fewer or more than asked, a blank one and one of only spaces, each sent once; an invalid puzzle sends nothing. `Stop` cuts short a call waiting on a Scrambler that never answers; after `Stop`, `One` and `Many` fail with `ErrStopped` and send no request. |
-| `scrambler/mock_test.go` | `testClient`: the real URL, rewritten to an `httptest` server, with a 1 ms backoff. |
-| `imaging/imaging_test.go` | **Golden test:** for THREE, PYRA, MEGA and CLOCK, `Prepare(src_<p>.png)` against `want_<p>.png`, comparing colours multiplied by alpha: every pixel within 8 levels and a mean difference of at most 0.5. Measured on 2026-12-13: at most 4 (7 for MEGA, 50 pixels), mean 0.06–0.24. Also: the output size, bad base64, not a PNG, and `raiseContrast` on four pixels. |
+| `scrambler/client_test.go` | `One`'s two requests for a real megaminx answer: the scramble in the picture's address is the one returned, `++` and line breaks included; Square-1's width; `Many` on a real answer, with no picture asked for; five 5xx then a success; a failed picture asked for again alone; giving up after 6 requests, with status, route and body in the error; a 400 sent once; a failed connection retried; a timeout sent once, matched with `errors.Is(err, context.DeadlineExceeded)` because net/http returns either its "Client.Timeout exceeded" error or a bare "context deadline exceeded" depending on which fires first; cancelling during the backoff; every unusable answer, none sent again; an invalid puzzle sends nothing. In fake time (`testing/synctest`): two calls of `Many` run and a third waits, while `One` goes through; a waiting call ends with its context or at `Stop`, without a request. `Stop` cuts short a call waiting on a Scrambler that never answers; after `Stop`, `One` and `Many` fail with `ErrStopped` and send no request. |
+| `scrambler/mock_test.go` | `fakeScrambler` (an `httptest` handler that records the requests), `testClient` with a 1 ms backoff. |
 | `usecase/scramble_test.go` | Both use cases pass the source's answer and errors through; `GetSessions` refuses over the cap, zero and a puzzle it doesn't offer **without calling the source**. |
-| `domain/puzzle/puzzle_test.go` | `CheckSessions` at and over each cap, zero, negative, not offered, invalid; `MaxSessionsCap`. |
+| `domain/puzzle/puzzle_test.go` | The event IDs; `CheckSessions` at and over each cap, zero, negative, not offered, invalid; `MaxSessionsCap`. |
+| `command/scramble_test.go`, `daily_test.go` | The picture sent as decoded; one that can't be decoded fails the command, and leaves no timer. |
 
-**The reference pictures.** `testdata/src_<p>.png` are pictures the Scrambler returned. `testdata/want_<p>.png` were made from them by `testdata/make_want.py` with Pillow 12.1.0, the version in the Python bot's venv:
-
-```sh
-../cube-crafter/.venv/py312/Scripts/python.exe -P app/adapter/imaging/testdata/make_want.py
-```
-
-CI never runs Python: it compares against the committed PNGs, so the no-skip rule holds. Remake the `want` files only if the Pillow steps change.
+`testdata/scrambles_minx.json` and `scrambles_222.json` are real responses, saved on 2026-12-25. No test calls the API.

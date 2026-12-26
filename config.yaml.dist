@@ -22,6 +22,12 @@ azure_sql:
   # true only for a local SQL Server container, whose certificate is
   # self-signed; never for Azure. The connection is encrypted either way.
   trust_server_certificate: false
+# Where scrambles and their pictures come from. Empty means the public
+# https://api.cubecrafter.app, which limits each client to 60 requests a minute
+# and 4 at once. A bot on the API's own network can call it directly instead,
+# such as "http://<container>:8080". The address has no path.
+scrambler:
+  base_url: ""
 # The bucket holding the /oll and /pll pictures, as oll/{id}.png and
 # pll/{id}.png. Leave every key empty to run without them: the commands then
 # show text only. Use a read-only key.

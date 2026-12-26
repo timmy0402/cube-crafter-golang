@@ -156,6 +156,7 @@ func TestLoadChecksTheBotsSettingsInTheSecret(t *testing.T) {
 		{"no application_id", "discord:\n  token: \"t\"\n" + database, "discord.application_id is required"},
 		{"dev_guild_id not an ID", "discord:\n  token: \"t\"\n  application_id: \"123\"\n  dev_guild_id: \"x\"\n" + database, "discord.dev_guild_id"},
 		{"s3 filled in partly", configYAML("db") + "s3:\n  region: \"eu-west-2\"\n", "s3.bucket is required"},
+		{"scrambler address with no http://", configYAML("db") + "scrambler:\n  base_url: \"scrambler:8080\"\n", "scrambler.base_url"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -321,6 +322,34 @@ func TestValidateDatabaseConfig(t *testing.T) {
 				t.Fatalf("validateDatabaseConfig() = %v, want an error naming %s", err, tt.field)
 			}
 		})
+	}
+}
+
+func TestScramblerURL(t *testing.T) {
+	valid := map[string]string{
+		"":                         "https://api.cubecrafter.app",
+		"http://api-host:8080":     "http://api-host:8080",
+		"https://api.example.org/": "https://api.example.org/",
+	}
+	for baseURL, want := range valid {
+		u, err := ScramblerConfig{BaseURL: baseURL}.URL()
+		if err != nil || u.String() != want {
+			t.Errorf("URL() for %q = %v, %v; want %s", baseURL, u, err, want)
+		}
+	}
+	for _, baseURL := range []string{
+		"api-host:8080", "api-host", "//api-host", "ftp://api-host", "http://", "http://api-host:port",
+		"https://api.example.org/v1", "https://api.example.org?key=1", "https://user:hunter2@api.example.org",
+	} {
+		u, err := ScramblerConfig{BaseURL: baseURL}.URL()
+		if err == nil || !strings.Contains(err.Error(), "scrambler.base_url") {
+			t.Errorf("URL() for %q = %v, %v; want an error naming scrambler.base_url", baseURL, u, err)
+			continue
+		}
+		// The deploy prints config errors in a public log.
+		if strings.Contains(err.Error(), baseURL) {
+			t.Errorf("error %q holds the value %q", err, baseURL)
+		}
 	}
 }
 

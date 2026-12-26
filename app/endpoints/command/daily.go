@@ -17,10 +17,10 @@ const dailyImageFile = "daily_rubiks_cube.png"
 
 // daily is /daily: today's daily challenge, its scramble and picture with a
 // timer whose Confirm enters the solve. Every reply is seen only by the user
-// who used it. It only reads the database and prepares the picture, so it
-// answers at once: a deferral would make the timer public, since an answer
-// after one keeps the deferral's visibility.
-func daily(uc StartDaily, prepareImage ImagePreparer, timers *session.Store) Command {
+// who used it. It only reads the database, so it answers at once: a deferral
+// would make the timer public, since an answer after one keeps the deferral's
+// visibility.
+func daily(uc StartDaily, timers *session.Store) Command {
 	return Command{
 		Definition: discord.ApplicationCommandRequest{
 			Name:        "daily",
@@ -39,7 +39,7 @@ func daily(uc StartDaily, prepareImage ImagePreparer, timers *session.Store) Com
 			}
 			d := res.Daily
 			// Before the timer, so a picture that fails leaves no timer behind.
-			img, err := prepareImage(d.Image)
+			picture, err := pictureFile(dailyImageFile, d.Image)
 			if err != nil {
 				return nil, err
 			}
@@ -57,7 +57,7 @@ func daily(uc StartDaily, prepareImage ImagePreparer, timers *session.Store) Com
 				Data: &discord.MessageRequest{
 					Content:    embed.StopwatchPrompt,
 					Embeds:     []discord.EmbedRequest{embed.Scramble(d.Puzzle, d.Scramble, dailyImageFile)},
-					Files:      []discord.File{{Name: dailyImageFile, Data: img}},
+					Files:      []discord.File{picture},
 					Components: component.TimerButtons(t),
 					Flags:      discord.MessageFlagEphemeral,
 				},

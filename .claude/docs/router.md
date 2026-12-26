@@ -50,7 +50,7 @@ References:
 
 ```go
 txm := db.TxManager()
-scrambles := scrambler.NewClient(&http.Client{Timeout: scrambler.Timeout})
+scrambles := scrambler.NewClient(&http.Client{Timeout: scrambler.Timeout}, scramblerURL)
 algorithms, err := algorithmImages(ctx, cfg.S3, logger) // catalog.Images; the zero value with no s3 section
 commands := command.All(command.Deps{
     AppID:         appID,
@@ -65,7 +65,6 @@ commands := command.All(command.Deps{
     StartDaily:      usecase.NewStartDaily(db, db, db, usecase.ClockFunc(time.Now)),
     ShowReminder:    usecase.NewShowReminder(db, db),
     DisableReminder: usecase.NewDisableReminder(db, db),
-    ScrambleImage:   imaging.Prepare,
     Timers:          timers, // session.NewStore(session.IdleTimeout, component.TimerExpired(discordService, logger))
     Algorithms:      algorithms,
 })
@@ -359,7 +358,7 @@ go test ./app/endpoints/... ./app/adapter/discord/ ./app/platform/... ./app/cata
 | `endpoints/middleware_test.go` | `reminder set` is logged as `reminder_set`; a failed write still replies; the write's context outlives the interaction's; component clicks aren't logged. |
 | `endpoints/mock_test.go` | Helpers only: `fakeResponder` (callbacks, edits, follow-ups, and their `order`), `fakeCommandLogger`, `commandEvent` / `componentEvent` / `interactionEvent` (an `INTERACTION_CREATE` in a guild), `contentReply`, `discardLogger`. |
 | `command/sessions_test.go` | `puzzle` required with the six cubes, `count` a required integer 1–10; the scrambles joined by blank lines after a deferral; too many scrambles refused ephemerally **with no deferral** and no use case call; the Scrambler down; too long for a message fails; other errors. |
-| `command/scramble_test.go` | `puzzle` required with 11 choices; after a deferral, the azure embed "Your PYRA Scramble" with `attachment://rubiks_cube.png`, the prepared picture as the file, and a new timer's buttons (its owner, puzzle and the command's token); the Scrambler down sends `ScrambleFailed` with no file and no buttons; a picture that can't be prepared fails. |
+| `command/scramble_test.go` | `puzzle` required with 11 choices; after a deferral, the azure embed "Your PYRA Scramble" with `attachment://rubiks_cube.png`, the decoded picture as the file, and a new timer's buttons (its owner, puzzle and the command's token); the Scrambler down sends `ScrambleFailed` with no file and no buttons; a picture that can't be decoded fails. |
 | `command/stopwatch_test.go` | `arg` optional with 11 choices; a public type 4 with the prompt and a new Ready timer, 3x3 when `arg` is left out. |
 | `component/timer_test.go`, `session/session_test.go` | The timer: see `timer.md`, "Testing". |
 | `component/reminder_test.go` | The menu: ephemeral, 25 options within Discord's lengths, values unique, "Other" last; every listed zone parses and its form ID fits in 100 characters; the button answers anyone with the menu; a listed zone opens `reminder/time/America/New_York` with one Label, "Other" `reminder/custom` with two; an unlisted value gets the router's `CommandFailed`; both forms' exact JSON (type 9, Labels of type 18 holding type-4 inputs); a submit of each form passes the user, time and zone to `SetReminder`, and each of the four replies, in Python's words. Helpers `choose`, `submit` (inputs inside Labels, as Discord sends them), `modal` and `fakeSetReminder` (parses as the use case does) in `component/mock_test.go`. |
@@ -417,7 +416,7 @@ Requires `config.yaml` with the **test bot's** `token` and `application_id`, and
    - **Choosing the same zone again after a refusal sends nothing** (see "The reminder flow"): another zone first, then Europe/London, opened the form.
    - Gaps in `reminder_id` (1, then 5) and `user_id` (2, then 25) are PostgreSQL's: `INSERT … ON CONFLICT DO UPDATE` takes the next identity value even when it updates. Neither ID is shown to users.
 
-8. **`/daily`** (step 5.4). Since phase 6 the daily scramble job writes today's row at boot (`jobs.md`). This run predates it, so the row was inserted by hand: `scramble_date` the UTC date (`(now() AT TIME ZONE 'UTC')::date`), `puzzle_type` `3x3`, and the scramble and picture of `app/adapter/scrambler/testdata/get_scramble.json`, a real Scrambler response, so the picture step runs on a real picture. Before the insert, `/daily` answers "Daily scramble not generated yet. Come back later." After it: a private timer with the scramble and the picture; after Stop, Confirm, +2 and DNF with **no Delete**; Confirm writes a `daily_solves` row dated today and a `solve_times` row; `/daily` again answers "You already did your daily, your time is …"; `/leaderboard` lists the entry. An account with a reminder gets no offer; one without gets the private offer, whose button opens the time zone menu. Two `/daily` timers confirmed one after the other: the second answers "Solve Not Saved" and writes nothing. **Run on 2026-12-17 (the daily of 2026-12-18 UTC), everything as expected**, 20 interactions with no warning or error:
+8. **`/daily`** (step 5.4). Since phase 6 the daily scramble job writes today's row at boot (`jobs.md`). This run predates it, so the row was inserted by hand: `scramble_date` the UTC date (`(now() AT TIME ZONE 'UTC')::date`), `puzzle_type` `3x3`, and the scramble and picture of a saved Scrambler response. Before the insert, `/daily` answers "Daily scramble not generated yet. Come back later." After it: a private timer with the scramble and the picture; after Stop, Confirm, +2 and DNF with **no Delete**; Confirm writes a `daily_solves` row dated today and a `solve_times` row; `/daily` again answers "You already did your daily, your time is …"; `/leaderboard` lists the entry. An account with a reminder gets no offer; one without gets the private offer, whose button opens the time zone menu. Two `/daily` timers confirmed one after the other: the second answers "Solve Not Saved" and writes nothing. **Run on 2026-12-17 (the daily of 2026-12-18 UTC), everything as expected**, 20 interactions with no warning or error:
    - "Not generated" first (266 ms, no user row written). Then the owner's timer: no offer (reminder 1 set), no Delete, a +2 on and off, Confirm: `daily_solves` #3 and `solve_times` #23, 10.02 s Completed, matching the gap between Start and Stop. `/daily` again: "…your time is 10.02s…". `/leaderboard`: 10.02s.
    - The second account, its test reminder deleted first: its timer came with the offer; the button opened the menu, and the account saved 09:00 America/New_York (reminder 8). Its second `/daily`, 9 s later, came with **no** offer.
    - Its two timers, confirmed in turn: the first wrote `daily_solves` #4 and `solve_times` #24 (3.99 s); the second showed "Solve Not Saved" and wrote nothing, its solve included.

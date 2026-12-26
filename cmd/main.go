@@ -14,7 +14,6 @@ import (
 	"cubecrafter/app/adapter/botlist"
 	"cubecrafter/app/adapter/discord"
 	"cubecrafter/app/adapter/discord/gateway"
-	"cubecrafter/app/adapter/imaging"
 	"cubecrafter/app/adapter/postgres"
 	"cubecrafter/app/adapter/scrambler"
 	"cubecrafter/app/adapter/topgg"
@@ -79,6 +78,10 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	scramblerURL, err := cfg.Scrambler.URL()
+	if err != nil {
+		return err
+	}
 
 	// The pool comes up before the gateway, and closes after gw.Run returns,
 	// which is after in-flight handlers have finished.
@@ -97,7 +100,8 @@ func run(logger *slog.Logger) error {
 	// Commands are registered on every start.
 	// A dev guild gets them at once; without one they are registered globally.
 	txm := db.TxManager()
-	scrambles := scrambler.NewClient(&http.Client{Timeout: scrambler.Timeout})
+	scrambles := scrambler.NewClient(&http.Client{Timeout: scrambler.Timeout}, scramblerURL)
+	logger.Info("scrambles come from", "url", scramblerURL.String())
 	members := discord.NewMemberCache(discordService, memberCacheTTL)
 	context.AfterFunc(ctx, func() {
 		time.AfterFunc(callCutoff, func() {
@@ -126,7 +130,6 @@ func run(logger *slog.Logger) error {
 		StartDaily:      usecase.NewStartDaily(db, db, db, usecase.ClockFunc(time.Now)),
 		ShowReminder:    usecase.NewShowReminder(db, db),
 		DisableReminder: usecase.NewDisableReminder(db, db),
-		ScrambleImage:   imaging.Prepare,
 		Timers:          timers,
 		Algorithms:      algorithms,
 	})

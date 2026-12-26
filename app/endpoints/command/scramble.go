@@ -17,8 +17,8 @@ import (
 const scrambleImageFile = "rubiks_cube.png"
 
 // scramble is /scramble: a scramble of the chosen puzzle, with its picture and
-// a timer for it. The Scrambler can be slow to start, so it defers first.
-func scramble(uc GetScramble, prepareImage ImagePreparer, timers *session.Store) Command {
+// a timer for it. Asking the Scrambler takes two requests, so it defers first.
+func scramble(uc GetScramble, timers *session.Store) Command {
 	opt := puzzleOption("Choose the scramble type")
 	opt.Required = true
 	return Command{
@@ -43,7 +43,7 @@ func scramble(uc GetScramble, prepareImage ImagePreparer, timers *session.Store)
 			case err != nil:
 				return nil, err
 			}
-			img, err := prepareImage(s.Image)
+			picture, err := pictureFile(scrambleImageFile, s.Image)
 			if err != nil {
 				return nil, err
 			}
@@ -52,7 +52,7 @@ func scramble(uc GetScramble, prepareImage ImagePreparer, timers *session.Store)
 				Type: discord.CallbackChannelMessage,
 				Data: &discord.MessageRequest{
 					Embeds:     []discord.EmbedRequest{embed.Scramble(p, s.Text, scrambleImageFile)},
-					Files:      []discord.File{{Name: scrambleImageFile, Data: img}},
+					Files:      []discord.File{picture},
 					Components: component.TimerButtons(t),
 				},
 			}, nil

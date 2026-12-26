@@ -4,32 +4,86 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+// testPicture is what the fake Scrambler answers for a picture.
+const testPicture = pngSignature + "the rest of the picture"
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// testClient returns a Client whose requests go to srv instead of the
-// Scrambler, keeping the real path, with a timeout of timeout (0 for none) and
-// a short backoff.
-func testClient(t *testing.T, srv *httptest.Server, timeout time.Duration) *Client {
+// fixture returns a response the Scrambler gave, saved in testdata.
+func fixture(t *testing.T, name string) string {
 	t.Helper()
-	target, err := url.Parse(srv.URL)
+	b, err := os.ReadFile("testdata/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := srv.Client().Transport
-	c := NewClient(&http.Client{
-		Timeout: timeout,
-		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			r = r.Clone(r.Context())
-			r.URL.Scheme, r.URL.Host = target.Scheme, target.Host
-			return base.RoundTrip(r)
-		}),
-	})
+	return string(b)
+}
+
+// fakeScrambler answers a request for scrambles with scrambles, and one for a
+// picture with picture. It gives its first requests the statuses in statuses,
+// in order, and every later one a 200.
+type fakeScrambler struct {
+	scrambles string
+	picture   string
+	statuses  []int
+
+	mu   sync.Mutex
+	urls []string // the path and query of each request
+}
+
+func (f *fakeScrambler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	n := len(f.urls)
+	f.urls = append(f.urls, r.Method+" "+r.URL.RequestURI())
+	f.mu.Unlock()
+
+	if n < len(f.statuses) && f.statuses[n] != http.StatusOK {
+		w.WriteHeader(f.statuses[n])
+		w.Write([]byte("upstream trouble"))
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, "/image.png") {
+		w.Write([]byte(f.picture))
+		return
+	}
+	w.Write([]byte(f.scrambles))
+}
+
+// requests returns the requests so far, such as "GET /v1/puzzles".
+func (f *fakeScrambler) requests() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.urls)
+}
+
+// testClient returns a Client whose requests go to handler, with a timeout of
+// timeout (0 for none) and a short backoff.
+func testClient(t *testing.T, handler http.Handler, timeout time.Duration) *Client {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	return clientFor(t, &http.Client{Timeout: timeout}, srv.URL)
+}
+
+// clientFor returns a Client for the Scrambler at address, with a short
+// backoff.
+func clientFor(t *testing.T, httpClient *http.Client, address string) *Client {
+	t.Helper()
+	u, err := url.Parse(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient(httpClient, u)
 	c.backoff = time.Millisecond
 	return c
 }

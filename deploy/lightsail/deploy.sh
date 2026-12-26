@@ -25,6 +25,10 @@ readonly ENV_FILE=/etc/cubecrafter/bot.env
 # settings name as postgres.host. The database publishes no port, so only
 # containers on this network reach it.
 readonly NETWORK=cubecrafter
+# The network of the Cube Crafter API, which the bot gets its scrambles from
+# (scrambler.base_url in the settings). The bot joins both networks, so that the
+# API, which is open to the internet, never shares one with the database.
+readonly API_NETWORK=cubecrafter-api
 # The bot needs up to 30 s to stop: 20 s for commands still running
 # (shutdownGrace in cmd/main.go), then up to 10 s to close the gateway. Docker's
 # default of 10 s would kill it in the middle of that.
@@ -54,6 +58,9 @@ if ! docker network inspect "$NETWORK" >/dev/null 2>&1; then
 	echo "Docker network $NETWORK is missing: create it, and the database container on it, first" >&2
 	exit 1
 fi
+
+# The API's own deploy does the same, so either can be deployed first.
+docker network inspect "$API_NETWORK" >/dev/null 2>&1 || docker network create "$API_NETWORK" >/dev/null
 
 # 1. Migrate with the new image while the old bot still runs, so a failed
 # migration leaves the old bot answering. So does a secret that can't be read or
@@ -85,15 +92,19 @@ if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
 fi
 
 # 3. Start the new image. The restart policy brings it back after a crash or a
-# reboot; the log options cap the logs at 250 MB.
+# reboot; the log options cap the logs at 250 MB. The container is created
+# first and started once it is on both networks, since the bot may ask for the
+# daily scramble as soon as it runs.
 echo "== starting $image"
-docker run -d --name "$CONTAINER" \
+docker create --name "$CONTAINER" \
 	--network "$NETWORK" \
 	--restart unless-stopped \
 	--stop-timeout "$STOP_TIMEOUT" \
 	--log-driver json-file --log-opt max-size=50m --log-opt max-file=5 \
 	--env-file "$ENV_FILE" \
 	"$image" >/dev/null
+docker network connect "$API_NETWORK" "$CONTAINER"
+docker start "$CONTAINER" >/dev/null
 
 # 4. Wait until it has connected to Discord. A restart means it exited (a bad
 # config, say), so there is no point waiting longer. The logs are read into a

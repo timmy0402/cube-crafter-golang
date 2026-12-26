@@ -4,6 +4,8 @@ package command
 
 import (
 	"context"
+	"encoding/base64"
+	"fmt"
 	"iter"
 	"maps"
 	"slices"
@@ -56,19 +58,12 @@ type Deps struct {
 	// setting a reminder goes on in the component routes.
 	ShowReminder    ShowReminder
 	DisableReminder DisableReminder
-	// ScrambleImage turns a scramble's picture, a base64 PNG from the
-	// Scrambler, into the PNG /scramble and /daily send.
-	ScrambleImage ImagePreparer
 	// Timers holds the timers /stopwatch, /scramble and /daily show.
 	Timers *session.Store
 	// Algorithms are the pictures /oll and /pll show; the zero Images shows
 	// text only.
 	Algorithms catalog.Images
 }
-
-// ImagePreparer turns a scramble's picture, a base64 PNG, into the PNG the bot
-// sends. imaging.Prepare is one.
-type ImagePreparer func(b64 string) ([]byte, error)
 
 // The use cases the commands call, as the handlers see them. The types of the
 // same names in app/usecase satisfy them.
@@ -114,12 +109,12 @@ func All(deps Deps) []Command {
 		personalBests(deps.PersonalBests),
 		deleteTime(deps.DeleteSolve),
 		adjustTime(deps.AdjustSolve),
-		scramble(deps.GetScramble, deps.ScrambleImage, deps.Timers),
+		scramble(deps.GetScramble, deps.Timers),
 		sessions(deps.GetSessions),
 		leaderboard(deps.Leaderboard),
 		stopwatch(deps.Timers),
 		dailyReminder(deps.ShowReminder, deps.DisableReminder),
-		daily(deps.StartDaily, deps.ScrambleImage, deps.Timers),
+		daily(deps.StartDaily, deps.Timers),
 		oll(deps.Algorithms),
 		pll(deps.Algorithms),
 	}
@@ -140,6 +135,16 @@ func embedReply(e discord.EmbedRequest) *discord.InteractionCallbackRequest {
 		Type: discord.CallbackChannelMessage,
 		Data: &discord.MessageRequest{Embeds: []discord.EmbedRequest{e}},
 	}
+}
+
+// pictureFile returns a scramble's picture, a base64 PNG, as a file to upload
+// under name.
+func pictureFile(name, b64 string) (discord.File, error) {
+	png, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		return discord.File{}, fmt.Errorf("command: decode %s: %w", name, err)
+	}
+	return discord.File{Name: name, Data: png}, nil
 }
 
 // textReply is a public reply with a line of text.

@@ -1,9 +1,11 @@
-// Package scrambler is the client for the Scrambler, the HTTP API that makes
-// scrambles and their pictures.
+// Package scrambler is the client for the Scrambler: the Cube Crafter API
+// (https://api.cubecrafter.app/docs), which makes scrambles and draws them.
 package scrambler
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -12,7 +14,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -20,25 +21,39 @@ import (
 	"cubecrafter/app/usecase"
 )
 
-// baseURL is where the Scrambler's endpoints live. They need no key.
-const baseURL = "https://scrambler-api-apim.azure-api.net/scrambler-api"
-
-// Timeout is how long one request to the Scrambler may take. The Scrambler is
-// an Azure Function: its first call after a quiet spell starts it, which took
-// 27 s when measured on 2026-12-13 (later calls took under 1 s). A shorter
-// timeout would fail those calls, and a timeout isn't retried.
-const Timeout = 60 * time.Second
+// Timeout is how long one request to the Scrambler may take. The slowest the
+// bot sends, ten 4x4 scrambles, took up to 12 s when measured on 2026-12-25 with
+// two others running: they share one CPU. A timeout isn't retried.
+const Timeout = 30 * time.Second
 
 const (
 	// maxRetries is how many times a request is sent again after a 5xx or a
 	// failed connection.
-	maxRetries = 2
-	// retryBackoff is the wait before the first retry. It doubles each time.
-	retryBackoff = 250 * time.Millisecond
-	// maxBodyBytes caps how much of a response is read. A scramble with its
-	// picture is under 50 KB.
+	maxRetries = 5
+	// retryBackoff is the wait before the first retry. It doubles each time, so
+	// the five waits add up to 15.5 s: whenever a new version of the Scrambler is
+	// deployed, it is away while the old one finishes its requests and the new
+	// one starts.
+	retryBackoff = 500 * time.Millisecond
+	// maxBodyBytes caps how much of a response is read. The largest picture is
+	// about 64 KB.
 	maxBodyBytes = 1 << 20
+	// maxRunningMany is how many calls of Many run at once; the others wait.
+	// Each can keep one of the Scrambler's eight threads busy for seconds, so
+	// without a limit eight of them would block every other command.
+	maxRunningMany = 2
 )
+
+// The widths, in pixels, that pictures are asked for in. The height follows
+// from the puzzle's shape. A Square-1's picture is twice as high as it is wide,
+// so it gets half the width.
+const (
+	pictureWidth        = 500
+	square1PictureWidth = 250
+)
+
+// pngSignature is how every PNG file starts.
+const pngSignature = "\x89PNG\r\n\x1a\n"
 
 // ErrStopped is the cause of every call that Stop cut short or refused.
 var ErrStopped = errors.New("scrambler: stopped for shutdown")
@@ -46,21 +61,31 @@ var ErrStopped = errors.New("scrambler: stopped for shutdown")
 // Client calls the Scrambler. It satisfies usecase.ScrambleSource.
 type Client struct {
 	httpClient *http.Client
+	baseURL    *url.URL
 	backoff    time.Duration
+	running    chan struct{}   // holds one value per running call of Many
 	stopped    context.Context // done once Stop is called
 	stop       context.CancelCauseFunc
 }
 
 var _ usecase.ScrambleSource = (*Client)(nil)
 
-// NewClient returns a client that sends its requests with httpClient. A nil
-// httpClient uses one with Timeout.
-func NewClient(httpClient *http.Client) *Client {
+// NewClient returns a client that sends its requests with httpClient to the
+// Scrambler at baseURL, a scheme and a host with no path. The Scrambler needs
+// no key. A nil httpClient uses one with Timeout.
+func NewClient(httpClient *http.Client, baseURL *url.URL) *Client {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: Timeout}
 	}
 	stopped, stop := context.WithCancelCause(context.Background())
-	return &Client{httpClient: httpClient, backoff: retryBackoff, stopped: stopped, stop: stop}
+	return &Client{
+		httpClient: httpClient,
+		baseURL:    baseURL,
+		backoff:    retryBackoff,
+		running:    make(chan struct{}, maxRunningMany),
+		stopped:    stopped,
+		stop:       stop,
+	}
 }
 
 // Stop cuts short every call in flight and makes later calls fail at once,
@@ -73,7 +98,7 @@ func (c *Client) Stop() { c.stop(ErrStopped) }
 // Error is a failed call to the Scrambler. errors.Is matches it with
 // usecase.ErrScramblerUnavailable, and with its cause.
 type Error struct {
-	Route  string // the call, such as "GET /GetScramble?puzzle=THREE"
+	Route  string // the call, such as "GET /v1/puzzles/333/scrambles?count=1"
 	Status int    // the HTTP status, or 0 if there was no usable response
 	Err    error
 }
@@ -82,60 +107,130 @@ func (e *Error) Error() string { return "scrambler: " + e.Route + ": " + e.Err.E
 
 func (e *Error) Unwrap() []error { return []error{e.Err, usecase.ErrScramblerUnavailable} }
 
-// getScrambleResponse is the body of GET /GetScramble.
-type getScrambleResponse struct {
-	Scramble string `json:"scramble"`
-	Image    string `json:"image"` // base64 PNG
+// scramblesResponse is the body of GET /v1/puzzles/{id}/scrambles.
+type scramblesResponse struct {
+	Scrambles []scrambleResponse `json:"scrambles"`
 }
 
-// getRelayResponse is the body of GET /GetRelay.
-type getRelayResponse struct {
-	Scrambles []string `json:"scrambles"`
+type scrambleResponse struct {
+	Scramble string         `json:"scramble"`
+	Images   imagesResponse `json:"images"`
 }
 
-// One returns a scramble of p with its picture: GET /GetScramble.
+// imagesResponse holds links to the scramble's picture, relative to the
+// Scrambler's address.
+type imagesResponse struct {
+	PNG string `json:"png"`
+}
+
+// One returns a scramble of p with its picture. It takes two requests: one for
+// the scramble, and one for the picture the answer links to.
 func (c *Client) One(ctx context.Context, p puzzle.Puzzle) (usecase.Scramble, error) {
-	q := url.Values{"puzzle": {p.ScrambleCode()}}
-	route := "GET /GetScramble?" + q.Encode()
-	if p.ScrambleCode() == "" {
-		return usecase.Scramble{}, &Error{Route: route, Err: fmt.Errorf("no scramble code for %v", p)}
-	}
-	var r getScrambleResponse
-	if err := c.get(ctx, route, "/GetScramble", q, &r); err != nil {
+	scrambles, err := c.scrambles(ctx, p, 1)
+	if err != nil {
 		return usecase.Scramble{}, err
 	}
-	if r.Scramble == "" || r.Image == "" {
-		return usecase.Scramble{}, &Error{Route: route, Status: http.StatusOK, Err: errors.New("response has no scramble or no image")}
+	picture, err := c.picture(ctx, p, scrambles[0].Images.PNG)
+	if err != nil {
+		return usecase.Scramble{}, err
 	}
-	return usecase.Scramble{Text: r.Scramble, Image: r.Image}, nil
+	return usecase.Scramble{
+		Text:  scrambles[0].Scramble,
+		Image: base64.StdEncoding.EncodeToString(picture),
+	}, nil
 }
 
-// Many returns n scrambles of p, without pictures: GET /GetRelay. A response
-// that doesn't hold exactly n scrambles, or holds a blank one, is a failure:
-// the caller asked for n, and a message of blank lines can't be sent.
+// Many returns n scrambles of p, without pictures. At most maxRunningMany calls
+// run at once, whoever they are for. The others wait for their turn, which
+// doesn't count towards a request's Timeout. A cancelled ctx ends the wait, and
+// so does Stop: it ends the running calls, and refuses each waiting one as its
+// turn comes. One never waits.
 func (c *Client) Many(ctx context.Context, p puzzle.Puzzle, n int) ([]string, error) {
-	q := url.Values{"puzzle": {p.ScrambleCode()}, "count": {strconv.Itoa(n)}}
-	route := "GET /GetRelay?" + q.Encode()
-	if p.ScrambleCode() == "" {
-		return nil, &Error{Route: route, Err: fmt.Errorf("no scramble code for %v", p)}
+	select {
+	case c.running <- struct{}{}:
+		defer func() { <-c.running }()
+	case <-ctx.Done():
+		return nil, &Error{Route: "GET " + scramblesPath(p, n), Err: context.Cause(ctx)}
 	}
-	var r getRelayResponse
-	if err := c.get(ctx, route, "/GetRelay", q, &r); err != nil {
+	scrambles, err := c.scrambles(ctx, p, n)
+	if err != nil {
 		return nil, err
 	}
-	if len(r.Scrambles) != n {
-		return nil, &Error{Route: route, Status: http.StatusOK, Err: fmt.Errorf("response has %d scrambles, asked for %d", len(r.Scrambles), n)}
+	texts := make([]string, len(scrambles))
+	for i, s := range scrambles {
+		texts[i] = s.Scramble
 	}
-	if i := slices.IndexFunc(r.Scrambles, func(s string) bool { return strings.TrimSpace(s) == "" }); i >= 0 {
-		return nil, &Error{Route: route, Status: http.StatusOK, Err: fmt.Errorf("scramble %d of %d is blank", i+1, n)}
+	return texts, nil
+}
+
+func scramblesPath(p puzzle.Puzzle, n int) string {
+	return fmt.Sprintf("/v1/puzzles/%s/scrambles?count=%d", p.EventID(), n)
+}
+
+// scrambles asks for n scrambles of p. A response that doesn't hold exactly n,
+// or holds a blank one, is a failure: the caller asked for n, and a message of
+// blank lines can't be sent.
+func (c *Client) scrambles(ctx context.Context, p puzzle.Puzzle, n int) ([]scrambleResponse, error) {
+	path := scramblesPath(p, n)
+	route := "GET " + path
+	if p.EventID() == "" {
+		return nil, &Error{Route: route, Err: fmt.Errorf("no event ID for %v", p)}
+	}
+	var r scramblesResponse
+	err := c.get(ctx, route, path, func(body io.Reader) error {
+		if err := json.UnmarshalRead(body, &r); err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		if len(r.Scrambles) != n {
+			return fmt.Errorf("response has %d scrambles, asked for %d", len(r.Scrambles), n)
+		}
+		if i := slices.IndexFunc(r.Scrambles, func(s scrambleResponse) bool { return strings.TrimSpace(s.Scramble) == "" }); i >= 0 {
+			return fmt.Errorf("scramble %d of %d is blank", i+1, n)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return r.Scrambles, nil
 }
 
-// get sends GET path?q and decodes a 200 response's JSON body into out. It
-// sends the request again after a 5xx or a failed connection, up to maxRetries
-// times, waiting a little longer each time. Stop ends it at any point.
-func (c *Client) get(ctx context.Context, route, path string, q url.Values, out any) error {
+// picture returns the PNG of a scramble of p, from the link the Scrambler gave
+// for it. The link is used as it is, with the width added: it holds the whole
+// scramble, whose "++" and line breaks (megaminx) are already escaped.
+//
+// Anything but a PNG is a failure. The daily challenge stores its picture, so a
+// bad one would be shown all day.
+func (c *Client) picture(ctx context.Context, p puzzle.Puzzle, link string) ([]byte, error) {
+	route := "GET /v1/puzzles/" + p.EventID() + "/image.png"
+	if link == "" {
+		return nil, &Error{Route: route, Err: errors.New("the scramble has no link to its picture")}
+	}
+	width := pictureWidth
+	if p == puzzle.Square1 {
+		width = square1PictureWidth
+	}
+	var png []byte
+	err := c.get(ctx, route, fmt.Sprintf("%s&width=%d", link, width), func(body io.Reader) error {
+		var err error
+		if png, err = io.ReadAll(body); err != nil {
+			return fmt.Errorf("read: %w", err)
+		}
+		if !bytes.HasPrefix(png, []byte(pngSignature)) {
+			return errors.New("the picture is not a PNG")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return png, nil
+}
+
+// get sends GET ref, a path with its query, and hands a 200 response's body to
+// decode. It sends the request again after a 5xx or a failed connection, up to
+// maxRetries times, waiting longer each time. Stop ends it at any point.
+func (c *Client) get(ctx context.Context, route, ref string, decode func(io.Reader) error) error {
 	if c.stopped.Err() != nil {
 		return &Error{Route: route, Err: context.Cause(c.stopped)}
 	}
@@ -144,7 +239,10 @@ func (c *Client) get(ctx context.Context, route, path string, q url.Values, out 
 	unwatch := context.AfterFunc(c.stopped, func() { cancel(context.Cause(c.stopped)) })
 	defer unwatch()
 
-	u := baseURL + path + "?" + q.Encode()
+	u, err := c.baseURL.Parse(ref)
+	if err != nil {
+		return &Error{Route: route, Err: err}
+	}
 	var last *Error
 	for attempt := range maxRetries + 1 {
 		if attempt > 0 {
@@ -152,7 +250,7 @@ func (c *Client) get(ctx context.Context, route, path string, q url.Values, out 
 				return &Error{Route: route, Status: last.Status, Err: context.Cause(ctx)}
 			}
 		}
-		retry, err := c.try(ctx, u, out)
+		retry, err := c.try(ctx, u.String(), decode)
 		if err == nil {
 			return nil
 		}
@@ -167,7 +265,7 @@ func (c *Client) get(ctx context.Context, route, path string, q url.Values, out 
 
 // try sends one request. retry reports whether a failure is worth sending the
 // request again for.
-func (c *Client) try(ctx context.Context, u string, out any) (retry bool, _ *Error) {
+func (c *Client) try(ctx context.Context, u string, decode func(io.Reader) error) (retry bool, _ *Error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return false, &Error{Err: err}
@@ -196,8 +294,8 @@ func (c *Client) try(ctx context.Context, u string, out any) (retry bool, _ *Err
 			Err:    fmt.Errorf("%s: %s", resp.Status, body),
 		}
 	}
-	if err := json.UnmarshalRead(io.LimitReader(resp.Body, maxBodyBytes), out); err != nil {
-		return false, &Error{Status: resp.StatusCode, Err: fmt.Errorf("decode: %w", err)}
+	if err := decode(io.LimitReader(resp.Body, maxBodyBytes)); err != nil {
+		return false, &Error{Status: resp.StatusCode, Err: err}
 	}
 	return false, nil
 }

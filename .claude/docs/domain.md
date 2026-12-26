@@ -51,21 +51,22 @@ The other half of the Build Plan's guard, "`app/usecase` never imports an adapte
 
 ## `puzzle`
 
-`Puzzle` is a `uint8`. The zero value is not a puzzle: its `Key`, `Name` and `ScrambleCode` are empty and its `SessionsCap` is 0. The constants are in the order the commands offer them. One table, `infos`, indexed by `Puzzle`, holds everything, so there are no parallel maps to keep in step.
+`Puzzle` is a `uint8`. The zero value is not a puzzle: its `Key`, `Name` and `EventID` are empty and its `SessionsCap` is 0. The constants are in the order the commands offer them. One table, `infos`, indexed by `Puzzle`, holds everything, so there are no parallel maps to keep in step.
 
-| Constant | `Key()` | `Name()` | `ScrambleCode()` | `SessionsCap()` | `IsNxN()` |
+| Constant | `Key()` | `Name()` | `EventID()` | `SessionsCap()` | `IsNxN()` |
 |---|---|---|---|---|---|
-| `Cube2` … `Cube7` | `2x2` … `7x7` | `2x2` … `7x7` | `TWO` … `SEVEN` | 10, 10, 10, 7, 6, 5 | true |
-| `Pyraminx` | `PYRA` | `pyraminx` | `PYRA` | 0 | false |
-| `Square1` | `SQ1` | `square1` | `SQ1` | 0 | false |
-| `Megaminx` | `MEGA` | `megaminx` | `MEGA` | 0 | false |
-| `Skewb` | `SKEWB` | `skewb` | `SKEWB` | 0 | false |
-| `Clock` | `CLOCK` | `clock` | `CLOCK` | 0 | false |
+| `Cube2` … `Cube7` | `2x2` … `7x7` | `2x2` … `7x7` | `222` … `777` | 10, 10, 10, 7, 6, 5 | true |
+| `Pyraminx` | `PYRA` | `pyraminx` | `pyram` | 0 | false |
+| `Square1` | `SQ1` | `square1` | `sq1` | 0 | false |
+| `Megaminx` | `MEGA` | `megaminx` | `minx` | 0 | false |
+| `Skewb` | `SKEWB` | `skewb` | `skewb` | 0 | false |
+| `Clock` | `CLOCK` | `clock` | `clock` | 0 | false |
 
-- **`Key`** is what `puzzle_type` stores and what a command option sends. `Parse(key)` reverses it, matching exactly (`"3X3"`, `"THREE"` and `"pyraminx"` are all `ErrUnknown`). `String()` returns the key, or `Puzzle(n)` for an invalid value.
+- **`Key`** is what `puzzle_type` stores and what a command option sends. `Parse(key)` reverses it, matching exactly (`"3X3"`, `"333"` and `"pyraminx"` are all `ErrUnknown`). `String()` returns the key, or `Puzzle(n)` for an invalid value.
 - **`Name`** is the label shown in command choices. The Python bot's embeds show the key (`PYRA`), not the label.
+- **`EventID`** is the WCA's own ID for the event, which the Scrambler API uses in its addresses (scrambler.md). It is never stored.
 - **`SessionsCap`** is the most scrambles one `/sessions` gives. Bigger cubes have longer scrambles, so fewer fit in Discord's 2,000-character message. 0 means `/sessions` doesn't offer the puzzle.
-- **`/sessions` option values:** Python used the Scrambler codes (`TWO`) as its option values. The Go bot sends the keys (`2x2`) and converts with `ScrambleCode()` when it calls the Scrambler (built 2026-12-13).
+- **`/sessions` option values:** Python used the old Scrambler's codes (`TWO`) as its option values. The Go bot sends the keys (`2x2`), and the client converts with `EventID()` when it calls the Scrambler.
 - **`CheckSessions(n)`** holds the `/sessions` rule: `ErrNoSessions` for a puzzle it doesn't offer, `ErrTooFewScrambles` below 1, `ErrTooManyScrambles` above `SessionsCap`. **`MaxSessionsCap()`** (10) is the `count` option's maximum (scrambler.md).
 - **`All()`** returns the 11 in order, for building command choices.
 
@@ -144,7 +145,7 @@ Example: history 10, 9, 11, 12, 13 (in either order). The single is 9. The only 
 
 ## `challenge`
 
-- **`Puzzle`** is `puzzle.Cube3`: every daily is a 3x3. The generator always asks the Scrambler for `THREE`.
+- **`Puzzle`** is `puzzle.Cube3`: every daily is a 3x3. The generator always asks the Scrambler for a `333`.
 - **`DateFor(t)`** is the UTC date at `t`, the only definition of "today" for the daily challenge. 23:30 on Dec 8 in New York is already the Dec 9 challenge, and 08:00 on Dec 9 in Tokyo is still Dec 8's.
 - **`Daily{Date, Puzzle, Scramble, Image}`** is one day's challenge. The Build Plan called it `DailyChallenge`; that would read `challenge.DailyChallenge`.
 - **`Entry{UserID, Date, Attempt}`**: one per user per UTC day. The unique key `daily_solves (user_id, solve_date)` enforces it. `ErrAlreadyEntered` is what the use case returns, and what the adapter maps a unique violation to. **`Entry.Attempt.ID` stays 0.** `daily_solves` has no `time_id`, and its `solve_id` is another table's id. Put there, it would let `/adjust_time` or `/delete_time` act on an unrelated solve. **An entry never changes after it's recorded.** `/adjust_time` and `/delete_time` edit only `solve_times`, so the leaderboard shows the daily attempt as it was confirmed. Build Plan 14.12, decided 2026-12-08: keep it.
@@ -211,7 +212,7 @@ No database, no network, no `TEST_DATABASE_URL`.
 | File | Covers |
 |---|---|
 | `domain_test.go` | The guard's rule on stdlib, domain (including the root `app/domain`, but not `app/domainx`), adapter, use-case, third-party and `C` paths; the walk over the real files. |
-| `puzzle/puzzle_test.go` | `All` order; every puzzle's key, name, Scrambler code, cap and `IsNxN` against `_constants.py`; `Parse` round trip and exact matching; invalid values. |
+| `puzzle/puzzle_test.go` | `All` order; every puzzle's key, name, cap and `IsNxN` against `_constants.py`, and its WCA event ID; `Parse` round trip and exact matching; invalid values. |
 | `solve/penalty_test.go` | The stored strings; `ParsePenalty` round trip; strict rejection (`""`, `completed`, `dnf`, `"+2 "`). |
 | `solve/attempt_test.go` | `NewAttempt` truncation and both errors; `Effective` for each penalty; every `WithPlus2`/`WithDNF` transition, with `errors.Is` on each guard. |
 | `solve/average_test.go` | Every `test_wca_avg.py` case; `n < 3`; a +2 counting as `Raw + 2`; rounding at a third, two thirds and exactly half a centisecond; input never modified. |

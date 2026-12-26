@@ -24,7 +24,7 @@ var testDaily = challenge.Daily{
 	Date:     civil.Date{Year: 2026, Month: time.December, Day: 17},
 	Puzzle:   puzzle.Cube3,
 	Scramble: "R U R' U' F2",
-	Image:    "iVBOR-daily",
+	Image:    base64Of("a png"),
 }
 
 // timersLeft runs fn in fake time with an empty timer store, and returns how
@@ -43,7 +43,7 @@ func timersLeft(t *testing.T, fn func(t *testing.T, timers *session.Store)) int 
 }
 
 func TestDailyDefinition(t *testing.T) {
-	d := daily(nil, nil, nil).Definition
+	d := daily(nil, nil).Definition
 	if d.Name != "daily" || len(d.Options) != 0 {
 		t.Errorf("definition = %+v, want /daily with no options", d)
 	}
@@ -54,8 +54,7 @@ func TestDailyDefinition(t *testing.T) {
 func TestDaily(t *testing.T) {
 	left := timersLeft(t, func(t *testing.T, timers *session.Store) {
 		uc := &fakeStartDaily{res: usecase.StartDailyResult{Daily: testDaily, OfferReminder: true}}
-		var gotImage string
-		rr := route(t, daily(uc, fakeImage(&gotImage, []byte("prepared png"), nil), timers), `[]`)
+		rr := route(t, daily(uc, timers), `[]`)
 
 		rr.wantCalls(t, "callback 4", "followup")
 		msg := rr.callbacks[0].Data
@@ -69,11 +68,11 @@ func TestDaily(t *testing.T) {
 		if e.Title != "Your 3x3 Scramble" || e.Description != "R U R' U' F2" || e.Color != embed.ColorAzure || e.Image == nil || e.Image.URL != "attachment://daily_rubiks_cube.png" {
 			t.Errorf("embed = %+v (image %+v), want today's scramble showing daily_rubiks_cube.png", e, e.Image)
 		}
-		if len(msg.Files) != 1 || msg.Files[0].Name != "daily_rubiks_cube.png" || string(msg.Files[0].Data) != "prepared png" {
-			t.Errorf("files = %+v, want the prepared picture as daily_rubiks_cube.png", msg.Files)
+		if len(msg.Files) != 1 || msg.Files[0].Name != "daily_rubiks_cube.png" || string(msg.Files[0].Data) != "a png" {
+			t.Errorf("files = %+v, want today's picture as daily_rubiks_cube.png", msg.Files)
 		}
-		if uc.gotID != testUserID || gotImage != "iVBOR-daily" {
-			t.Errorf("asked for user %d and prepared %q, want %d and today's picture", uc.gotID, gotImage, testUserID)
+		if uc.gotID != testUserID {
+			t.Errorf("asked for user %d, want %d", uc.gotID, testUserID)
 		}
 		// A daily timer for today's date: its Confirm enters the solve for the
 		// scramble shown, and it has no Delete.
@@ -98,8 +97,7 @@ func TestDaily(t *testing.T) {
 // A user who has set a reminder, on or off, isn't offered one.
 func TestDailyNoOffer(t *testing.T) {
 	uc := &fakeStartDaily{res: usecase.StartDailyResult{Daily: testDaily}}
-	var gotImage string
-	rr := route(t, daily(uc, fakeImage(&gotImage, []byte("prepared png"), nil), newTimers()), `[]`)
+	rr := route(t, daily(uc, newTimers()), `[]`)
 
 	rr.wantCalls(t, "callback 4")
 }
@@ -123,14 +121,13 @@ func TestDailyNoTimer(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			left := timersLeft(t, func(t *testing.T, timers *session.Store) {
-				var gotImage string
-				rr := route(t, daily(tt.uc, fakeImage(&gotImage, []byte("prepared png"), nil), timers), `[]`)
+				rr := route(t, daily(tt.uc, timers), `[]`)
 
 				rr.wantCalls(t, "callback 4")
 				msg := rr.callbacks[0].Data
 				wantText(t, msg, tt.want, true)
-				if msg.Components != nil || len(msg.Files) != 0 || gotImage != "" {
-					t.Errorf("components %+v, files %+v, picture prepared %q; want none", msg.Components, msg.Files, gotImage)
+				if msg.Components != nil || len(msg.Files) != 0 {
+					t.Errorf("components %+v, files %+v; want none", msg.Components, msg.Files)
 				}
 			})
 			if left != 0 {
@@ -140,22 +137,22 @@ func TestDailyNoTimer(t *testing.T) {
 	}
 }
 
-// A failed read or a picture that can't be prepared fails the command, with
-// the router's error line, seen only by the user, and leaves no timer.
+// A failed read or a picture that can't be decoded fails the command, with the
+// router's error line, seen only by the user, and leaves no timer.
 func TestDailyFails(t *testing.T) {
+	badPicture := testDaily
+	badPicture.Image = "not base64!"
 	tests := []struct {
-		name     string
-		uc       *fakeStartDaily
-		imageErr error
+		name string
+		uc   *fakeStartDaily
 	}{
-		{"read fails", &fakeStartDaily{err: errors.New("postgres: get daily scramble: connection reset")}, nil},
-		{"picture fails", &fakeStartDaily{res: usecase.StartDailyResult{Daily: testDaily, OfferReminder: true}}, errors.New("imaging: decode PNG")},
+		{"read fails", &fakeStartDaily{err: errors.New("postgres: get daily scramble: connection reset")}},
+		{"picture fails", &fakeStartDaily{res: usecase.StartDailyResult{Daily: badPicture, OfferReminder: true}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			left := timersLeft(t, func(t *testing.T, timers *session.Store) {
-				var gotImage string
-				rr := route(t, daily(tt.uc, fakeImage(&gotImage, nil, tt.imageErr), timers), `[]`)
+				rr := route(t, daily(tt.uc, timers), `[]`)
 
 				// No follow-up: the offer goes only with a timer.
 				rr.wantCalls(t, "callback 4")

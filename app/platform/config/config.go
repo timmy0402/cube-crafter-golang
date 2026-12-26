@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v4"
@@ -22,12 +23,13 @@ import (
 )
 
 type Config struct {
-	Discord  DiscordConfig  `yaml:"discord"`
-	Postgres PostgresConfig `yaml:"postgres"`
-	AzureSQL AzureSQLConfig `yaml:"azure_sql"`
-	S3       S3Config       `yaml:"s3"`
-	Topgg    TopggConfig    `yaml:"topgg"`
-	Botlist  BotlistConfig  `yaml:"botlist"`
+	Discord   DiscordConfig   `yaml:"discord"`
+	Postgres  PostgresConfig  `yaml:"postgres"`
+	AzureSQL  AzureSQLConfig  `yaml:"azure_sql"`
+	Scrambler ScramblerConfig `yaml:"scrambler"`
+	S3        S3Config        `yaml:"s3"`
+	Topgg     TopggConfig     `yaml:"topgg"`
+	Botlist   BotlistConfig   `yaml:"botlist"`
 }
 
 type DiscordConfig struct {
@@ -150,8 +152,8 @@ func (c *Config) validateDatabaseConfig() error {
 }
 
 // validateBotConfig reports the first setting that would stop the bot at its
-// start: a missing token, an ID that isn't one, or an s3 section filled in only
-// partly.
+// start: a missing token, an ID or a Scrambler address that isn't one, or an s3
+// section filled in only partly.
 func (c *Config) validateBotConfig() error {
 	if c.Discord.Token == "" {
 		return errors.New("config: discord.token is required")
@@ -162,8 +164,34 @@ func (c *Config) validateBotConfig() error {
 	if _, err := c.Discord.DevGuild(); err != nil {
 		return err
 	}
+	if _, err := c.Scrambler.URL(); err != nil {
+		return err
+	}
 	_, err := c.S3.Enabled()
 	return err
+}
+
+// defaultScramblerURL is the Scrambler's public address.
+const defaultScramblerURL = "https://api.cubecrafter.app"
+
+// ScramblerConfig is where the bot gets its scrambles.
+type ScramblerConfig struct {
+	// BaseURL is the Scrambler's address. Empty means the public one, which
+	// limits how many requests a client may send. A bot that shares a network
+	// with the Scrambler can call it directly instead, without the limits.
+	BaseURL string `yaml:"base_url"`
+}
+
+// URL returns the Scrambler's address. It fails unless base_url is empty or an
+// http or https address of a host alone: the Scrambler's links to its pictures
+// start at the root, so a path would be lost.
+func (c ScramblerConfig) URL() (*url.URL, error) {
+	u, err := url.Parse(cmp.Or(c.BaseURL, defaultScramblerURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+		u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New(`config: scrambler.base_url is not an address like "https://api.example.com"`)
+	}
+	return u, nil
 }
 
 // S3Config is the bucket the /oll and /pll pictures are read from, at
