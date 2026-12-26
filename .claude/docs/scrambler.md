@@ -10,7 +10,7 @@ Until 2026-12-25 the Scrambler was an Azure Function with other routes, puzzle c
 |---|---|
 | `app/usecase/ports.go` | `ScrambleSource` (`One`, `Many`), `Scramble{Text, Image}` (`Image` is the PNG in base64, as `challenge.Daily.Image` and the database hold it), `ErrScramblerUnavailable`. |
 | `app/usecase/scramble.go` | `GetScramble` (passes `One` through) and `GetSessions` (calls `p.CheckSessions(n)` before `Many`). |
-| `app/usecase/check_solution.go` | `CheckSolution`: cleans the apostrophes, then `Check` (the `SolutionChecker` port). |
+| `app/usecase/check_solution.go` | `CheckSolution`: cleans both texts (curly apostrophes, long dashes, a Square-1's spacing; usecase.md), then `Check` (the `SolutionChecker` port). |
 | `app/domain/puzzle/puzzle.go` | `EventID()`: the WCA event ID (`333`, `minx`), which the API names puzzles by. `CheckSessions(n)`: `ErrNoSessions`, `ErrTooFewScrambles`, `ErrTooManyScrambles`. `MaxSessionsCap()` (10), the `count` option's maximum. |
 | `app/adapter/scrambler/client.go` | `Client`, `NewClient`, `Timeout`, the typed `*Error`, `One`, `Many`, the retry loop. |
 | `app/platform/config/config.go` | `ScramblerConfig.URL()`: the API's address, from `scrambler.base_url` (config.md). |

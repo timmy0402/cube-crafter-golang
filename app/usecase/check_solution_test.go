@@ -29,6 +29,43 @@ func TestCheckSolution(t *testing.T) {
 	}
 }
 
+// Both texts are cleaned, so a move written in a usual way isn't refused.
+func TestCheckSolutionCleansMoves(t *testing.T) {
+	tests := []struct {
+		name        string
+		p           puzzle.Puzzle
+		moves, want string
+	}{
+		{"square-1 as the Scrambler writes it", puzzle.Square1, "(-3,0) / (-1,0)", "(-3,0) / (-1,0)"},
+		{"square-1 with spaces inside", puzzle.Square1, "(-3, 0) / (-1, 0)", "(-3,0) / (-1,0)"},
+		{"square-1 with no spaces", puzzle.Square1, "(-3,0)/(-1,0)", "(-3,0) / (-1,0)"},
+		{"square-1 with spaces anywhere", puzzle.Square1, " ( -3 , 0 )/ (-1,0) /", "(-3,0) / (-1,0) /"},
+		{"square-1 on several lines", puzzle.Square1, "/(-3,0)/\n(-1,0)", "/ (-3,0) / (-1,0)"},
+		{"square-1 with no slash between", puzzle.Square1, "(1,0)(2,0)//", "(1,0) (2,0) / /"},
+		{"long dashes", puzzle.Megaminx, "R++ D\u2014 U\u2019\nR\u2014 D++ U", "R++ D-- U'\nR-- D++ U"},
+		{"hyphens stay", puzzle.Megaminx, "R-- D++", "R-- D++"},
+		{"only a square-1 is spaced again", puzzle.Clock, "UR3-  y2 (a, b)/", "UR3-  y2 (a, b)/"},
+		{"empty", puzzle.Square1, "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			checker := &fakeSolutionChecker{}
+			// Once as the scramble, once as the solution.
+			for _, in := range []CheckSolutionInput{
+				{Puzzle: tt.p, Scramble: tt.moves},
+				{Puzzle: tt.p, Solution: tt.moves},
+			} {
+				if _, err := NewCheckSolution(checker).Execute(t.Context(), in); err != nil {
+					t.Fatal(err)
+				}
+				if got := checker.scramble + checker.solution; got != tt.want {
+					t.Errorf("checked scramble %q and solution %q, want %q for the one given", checker.scramble, checker.solution, tt.want)
+				}
+			}
+		})
+	}
+}
+
 func TestCheckSolutionErrors(t *testing.T) {
 	in := CheckSolutionInput{Puzzle: puzzle.Cube3, Scramble: "R U Q", Solution: "U' R'"}
 

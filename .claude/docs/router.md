@@ -445,7 +445,7 @@ The member list's paging past 1,000 members and the DM refusal can't be seen on 
 
 DMs can't be checked live with `dev_guild_id`, because guild commands don't appear there. `discord/interaction_test.go` covers a DM interaction (`user` instead of `member.user`, guild 0). A live DM check would need global registration on the test app, and then the test server shows every command twice until the global set is overwritten with an empty list.
 
-**`/check`** hasn't been checked live. In the test server, all answers private: a right and a wrong solution, a typo in either text, a curly apostrophe, and a megaminx scramble pasted with its line breaks.
+**`/check`** hasn't been checked live. In the test server, all answers private: a right and a wrong solution, a typo in either text, a curly apostrophe, a megaminx scramble pasted with its line breaks, a Square-1 solution written `(1, 0)/(3, 0)`, and on an iPhone a megaminx `R--` typed by hand.
 
 ## Build order
 
