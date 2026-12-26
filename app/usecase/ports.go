@@ -122,7 +122,7 @@ type SolutionSource interface {
 // as a typo. The Scrambler works, so it doesn't match ErrScramblerUnavailable.
 type MovesError struct {
 	// Detail is the Scrambler's reason, a sentence to show the user. It repeats
-	// the move it is about, so it can be about as long as the moves were.
+	// the start of the move it is about.
 	Detail string
 }
 
