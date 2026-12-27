@@ -19,14 +19,17 @@ func TestTimeDefinition(t *testing.T) {
 	if o.Type != discord.OptionString || o.Required {
 		t.Errorf("puzzle option: type %d, required %v; want an optional string", o.Type, o.Required)
 	}
-	if len(o.Choices) != 11 {
-		t.Fatalf("%d puzzle choices, want 11", len(o.Choices))
+	if len(o.Choices) != 14 {
+		t.Fatalf("%d puzzle choices, want 14", len(o.Choices))
 	}
 	if c := o.Choices[0]; c.Name != "2x2" || c.Value != "2x2" {
 		t.Errorf("first choice = %+v, want 2x2", c)
 	}
 	if c := o.Choices[6]; c.Name != "pyraminx" || c.Value != "PYRA" {
 		t.Errorf("seventh choice = %+v, want pyraminx with the stored key PYRA", c)
+	}
+	if c := o.Choices[12]; c.Name != "3x3 one-handed" || c.Value != "3x3OH" {
+		t.Errorf("thirteenth choice = %+v, want 3x3 one-handed with the stored key 3x3OH", c)
 	}
 }
 

@@ -367,8 +367,8 @@ func TestTimerDeleteAndCancel(t *testing.T) {
 	}
 }
 
-// A timer idle for 6 minutes says so on its message, through the latest
-// click's token, with its buttons disabled.
+// A timer that times out says so on its message, through the latest click's
+// token, with its buttons disabled.
 func TestTimerExpired(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		editor := &recordingResponder{}
@@ -378,10 +378,10 @@ func TestTimerExpired(t *testing.T) {
 
 		time.Sleep(5 * time.Minute)
 		h.click(timerCustomID(tm.ID, timerStart), ownerID, "t-start")
-		time.Sleep(5 * time.Minute)
+		time.Sleep(session.RunningTimeout - time.Minute)
 		synctest.Wait()
 		if edits := editor.since([3]int{}).edits; len(edits) != 0 {
-			t.Fatalf("timed out 5 minutes after a click: %+v", edits)
+			t.Fatalf("timed out a minute early: %+v", edits)
 		}
 
 		time.Sleep(time.Minute)

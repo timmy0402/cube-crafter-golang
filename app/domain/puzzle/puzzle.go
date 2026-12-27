@@ -1,4 +1,4 @@
-// Package puzzle holds the 11 puzzles the bot supports: how each is stored and
+// Package puzzle holds the 14 puzzles the bot supports: how each is stored and
 // offered in commands, its WCA event ID, and how many scrambles /sessions
 // gives for it.
 package puzzle
@@ -9,6 +9,10 @@ import (
 )
 
 // Puzzle is one of the supported puzzles. The zero value is not a puzzle.
+//
+// Some are WCA events rather than puzzles of their own: one-handed and
+// blindfolded solves are done on a 3x3, but have their own scrambles, times and
+// bests.
 type Puzzle uint8
 
 // The puzzles, in the order the commands offer them.
@@ -24,7 +28,13 @@ const (
 	Megaminx
 	Skewb
 	Clock
+	FTO      // the Face Turning Octahedron
+	Cube3OH  // 3x3, one-handed
+	Cube3BLD // 3x3, blindfolded
 )
+
+// last is the puzzle with the highest number, the last one in infos.
+const last = Puzzle(len(infos) - 1)
 
 // ErrUnknown is returned by Parse for a key that names no puzzle.
 var ErrUnknown = errors.New("puzzle: unknown puzzle")
@@ -63,12 +73,15 @@ var infos = [...]info{
 	Megaminx: {"MEGA", "megaminx", "minx", 0},
 	Skewb:    {"SKEWB", "skewb", "skewb", 0},
 	Clock:    {"CLOCK", "clock", "clock", 0},
+	FTO:      {"FTO", "FTO", "fto", 0},
+	Cube3OH:  {"3x3OH", "3x3 one-handed", "333oh", 0},
+	Cube3BLD: {"3x3BLD", "3x3 blindfolded", "333bf", 0},
 }
 
 // All returns every puzzle, in the order the commands offer them.
 func All() []Puzzle {
 	all := make([]Puzzle, 0, len(infos)-1)
-	for p := Cube2; p <= Clock; p++ {
+	for p := Cube2; p <= last; p++ {
 		all = append(all, p)
 	}
 	return all
@@ -76,7 +89,7 @@ func All() []Puzzle {
 
 // Parse returns the puzzle whose key is key, such as "3x3" or "PYRA".
 func Parse(key string) (Puzzle, error) {
-	for p := Cube2; p <= Clock; p++ {
+	for p := Cube2; p <= last; p++ {
 		if infos[p].key == key {
 			return p, nil
 		}
@@ -85,7 +98,7 @@ func Parse(key string) (Puzzle, error) {
 }
 
 func (p Puzzle) info() info {
-	if p < Cube2 || p > Clock {
+	if p < Cube2 || p > last {
 		return info{}
 	}
 	return infos[p]

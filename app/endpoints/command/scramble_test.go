@@ -17,8 +17,8 @@ func base64Of(png string) string { return base64.StdEncoding.EncodeToString([]by
 func TestScrambleDefinition(t *testing.T) {
 	d := scramble(&fakeGetScramble{}, nil).Definition
 	p := optionNamed(t, d, "puzzle")
-	if !p.Required || len(p.Choices) != 11 {
-		t.Errorf("puzzle option = required %v with %d choices, want required with all 11 puzzles", p.Required, len(p.Choices))
+	if !p.Required || len(p.Choices) != 14 {
+		t.Errorf("puzzle option = required %v with %d choices, want required with all 14 puzzles", p.Required, len(p.Choices))
 	}
 }
 

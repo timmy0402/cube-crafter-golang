@@ -310,6 +310,47 @@ func TestIdleTimeoutRestartsOnClick(t *testing.T) {
 	})
 }
 
+// A running timer waits 14 minutes, so a long solve isn't thrown away. Stop
+// puts it back on the 6 minutes of a timer that isn't running.
+func TestRunningTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ch, onExpire := expiries()
+		s := NewStore(IdleTimeout, onExpire)
+		stopped, left := newTimer(s), newTimer(s)
+		mustClick(t)(s.Start(stopped.ID, click("start")))
+		mustClick(t)(s.Start(left.ID, click("start and leave")))
+
+		time.Sleep(14*time.Minute - time.Second)
+		synctest.Wait()
+		if got := expired(ch); len(got) != 0 {
+			t.Fatalf("timed out within 13:59 of Start: %+v", got)
+		}
+		tm := mustClick(t)(s.Stop(stopped.ID, click("stop")))
+		if want := 14*time.Minute - time.Second; tm.State != Review || tm.Attempt.Raw != want {
+			t.Fatalf("after Stop: %v %v, want Review with the full %v", tm.State, tm.Attempt.Raw, want)
+		}
+
+		time.Sleep(time.Second) // 14:00 after Start
+		synctest.Wait()
+		got := expired(ch)
+		if len(got) != 1 || got[0].ID != left.ID || got[0].State != Running || got[0].Token != "start and leave" {
+			t.Fatalf("expired = %+v, want only the timer left running, with its Start click's token", got)
+		}
+
+		time.Sleep(6*time.Minute - 2*time.Second) // 5:59 after Stop
+		synctest.Wait()
+		if got := expired(ch); len(got) != 0 {
+			t.Fatalf("timed out within 5:59 of Stop: %+v", got)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		got = expired(ch)
+		if len(got) != 1 || got[0].ID != stopped.ID || got[0].State != Review || got[0].Token != "stop" {
+			t.Fatalf("expired = %+v, want the stopped timer 6 minutes after Stop, with that click's token", got)
+		}
+	})
+}
+
 // A refused click doesn't start the wait again, and doesn't replace the
 // token: its reply is a new message, so its token can't edit the timer.
 func TestRefusedClickKeepsWaitAndToken(t *testing.T) {
