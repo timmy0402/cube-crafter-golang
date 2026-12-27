@@ -52,6 +52,7 @@ type Deps struct {
 	AdjustSolve   AdjustSolve
 	GetScramble   GetScramble
 	GetSessions   GetSessions
+	SolveScramble SolveScramble
 	CheckSolution CheckSolution
 	Leaderboard   Leaderboard
 	StartDaily    StartDaily
@@ -87,6 +88,9 @@ type (
 	GetSessions interface {
 		Execute(ctx context.Context, p puzzle.Puzzle, n int) ([]string, error)
 	}
+	SolveScramble interface {
+		Execute(ctx context.Context, p puzzle.Puzzle, scramble string) (usecase.SolveScrambleResult, error)
+	}
 	CheckSolution interface {
 		Execute(ctx context.Context, in usecase.CheckSolutionInput) (solved bool, err error)
 	}
@@ -115,6 +119,7 @@ func All(deps Deps) []Command {
 		adjustTime(deps.AdjustSolve),
 		scramble(deps.GetScramble, deps.Timers),
 		sessions(deps.GetSessions),
+		solveScramble(deps.SolveScramble),
 		leaderboard(deps.Leaderboard),
 		stopwatch(deps.Timers),
 		dailyReminder(deps.ShowReminder, deps.DisableReminder),

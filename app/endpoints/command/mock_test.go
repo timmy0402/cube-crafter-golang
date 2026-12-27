@@ -177,6 +177,18 @@ func (f *fakeGetSessions) Execute(_ context.Context, p puzzle.Puzzle, n int) ([]
 	return f.res, f.err
 }
 
+type fakeSolveScramble struct {
+	res         usecase.SolveScrambleResult
+	err         error
+	gotPuzzle   puzzle.Puzzle
+	gotScramble string
+}
+
+func (f *fakeSolveScramble) Execute(_ context.Context, p puzzle.Puzzle, scramble string) (usecase.SolveScrambleResult, error) {
+	f.gotPuzzle, f.gotScramble = p, scramble
+	return f.res, f.err
+}
+
 type fakeCheckSolution struct {
 	solved bool
 	err    error

@@ -26,7 +26,7 @@ Reference behaviour, in the Python bot at `..\cube-crafter`:
 |---|---|
 | `app/domain/domain.go` | Package doc only: states the import rule. |
 | `app/domain/domain_test.go` | The import guard: `allowedImport`, `TestAllowedImport`, `TestImportsOnlyStdlib`. |
-| `app/domain/puzzle/puzzle.go` | `Puzzle`, its 11 constants, the `infos` table, `All`, `Parse`, `ErrUnknown`. Package doc. |
+| `app/domain/puzzle/puzzle.go` | `Puzzle`, its 14 constants, `last`, the `infos` table, `All`, `Parse`, `ErrUnknown`. Package doc. |
 | `app/domain/puzzle/moves.go` | `CleanMoves`: turns the curly apostrophes and prime sign (`’ ‘ ′`) that phones type into `'`. It doesn't check the moves; the Scrambler does. |
 | `app/domain/solve/attempt.go` | `Centisecond`, `Attempt`, `NewAttempt`, `Effective`, `WithPlus2`, `WithDNF`, the errors. Package doc. |
 | `app/domain/solve/penalty.go` | `Penalty`, its three constants, `String`, `ParsePenalty`, `ErrUnknownPenalty`. |
@@ -62,14 +62,20 @@ The other half of the Build Plan's guard, "`app/usecase` never imports an adapte
 | `Megaminx` | `MEGA` | `megaminx` | `minx` | 0 | false |
 | `Skewb` | `SKEWB` | `skewb` | `skewb` | 0 | false |
 | `Clock` | `CLOCK` | `clock` | `clock` | 0 | false |
+| `FTO` | `FTO` | `FTO` | `fto` | 0 | false |
+| `Cube3OH` | `3x3OH` | `3x3 one-handed` | `333oh` | 0 | false |
+| `Cube3BLD` | `3x3BLD` | `3x3 blindfolded` | `333bf` | 0 | false |
+
+The last three were added on 2026-12-26, when the API began to offer them; the Python bot never had them. One-handed and blindfolded are WCA events on a 3x3, kept as puzzles of their own so that their times and bests stay apart from normal 3x3 solves. They are the new events whose solves are timed and usually fit in the 14 minutes a running timer waits for Stop (`timer.md`), which 4x4 and 5x5 blindfolded often don't. A blindfolded solve is timed from Start, memorising included, and gets an Ao5 and Ao12 like every puzzle.
 
 - **`Key`** is what `puzzle_type` stores and what a command option sends. `Parse(key)` reverses it, matching exactly (`"3X3"`, `"333"` and `"pyraminx"` are all `ErrUnknown`). `String()` returns the key, or `Puzzle(n)` for an invalid value.
 - **`Name`** is the label shown in command choices. The Python bot's embeds show the key (`PYRA`), not the label.
 - **`EventID`** is the WCA's own ID for the event, which the Scrambler API uses in its addresses (scrambler.md). It is never stored.
 - **`SessionsCap`** is the most scrambles one `/sessions` gives. Bigger cubes have longer scrambles, so fewer fit in Discord's 2,000-character message. 0 means `/sessions` doesn't offer the puzzle.
+- **`HasSolver`** says whether the Scrambler can solve the puzzle's scrambles: 2x2, 3x3, pyraminx and skewb. `/solve` offers only those.
 - **`/sessions` option values:** Python used the old Scrambler's codes (`TWO`) as its option values. The Go bot sends the keys (`2x2`), and the client converts with `EventID()` when it calls the Scrambler.
 - **`CheckSessions(n)`** holds the `/sessions` rule: `ErrNoSessions` for a puzzle it doesn't offer, `ErrTooFewScrambles` below 1, `ErrTooManyScrambles` above `SessionsCap`. **`MaxSessionsCap()`** (10) is the `count` option's maximum (scrambler.md).
-- **`All()`** returns the 11 in order, for building command choices.
+- **`All()`** returns the 14 in order, for building command choices. `All`, `Parse` and the table lookup all stop at the constant `last`, which is the end of `infos`, so a new puzzle needs only its constant, at the end, and its row in `infos`. `puzzle_type` is plain text with no list of values in the database, so it needs no migration.
 
 ## `solve`
 
@@ -213,7 +219,7 @@ No database, no network, no `TEST_DATABASE_URL`.
 | File | Covers |
 |---|---|
 | `domain_test.go` | The guard's rule on stdlib, domain (including the root `app/domain`, but not `app/domainx`), adapter, use-case, third-party and `C` paths; the walk over the real files. |
-| `puzzle/puzzle_test.go` | `All` order; every puzzle's key, name, cap and `IsNxN` against `_constants.py`, and its WCA event ID; `Parse` round trip and exact matching; invalid values. |
+| `puzzle/puzzle_test.go` | `All` order; every puzzle's key, name, cap and `IsNxN` (the first 11 against `_constants.py`), and its WCA event ID; `Parse` round trip and exact matching; which have a solver; invalid values. |
 | `puzzle/moves_test.go` | `CleanMoves`: each of the three characters, moves already plain, line breaks kept. |
 | `solve/penalty_test.go` | The stored strings; `ParsePenalty` round trip; strict rejection (`""`, `completed`, `dnf`, `"+2 "`). |
 | `solve/attempt_test.go` | `NewAttempt` truncation and both errors; `Effective` for each penalty; every `WithPlus2`/`WithDNF` transition, with `errors.Is` on each guard. |

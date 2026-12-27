@@ -194,7 +194,8 @@ func (h timerHandlers) confirm(ctx context.Context, in *discord.Interaction) (*d
 	}), noComponents()), nil
 }
 
-// timeoutEditLimit bounds the edit that marks a timer as timed out.
+// timeoutEditLimit bounds the edit that marks a timer as timed out. It has to
+// fit in what session.RunningTimeout leaves of the token's 15 minutes.
 const timeoutEditLimit = 30 * time.Second
 
 // TimerExpired returns what a session.Store calls with a timer that timed

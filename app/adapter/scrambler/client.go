@@ -1,5 +1,6 @@
 // Package scrambler is the client for the Scrambler: the Cube Crafter API
-// (https://api.cubecrafter.app/docs), which makes scrambles and draws them.
+// (https://api.cubecrafter.app/docs), which makes scrambles, draws them and
+// solves them.
 package scrambler
 
 import (
@@ -60,8 +61,8 @@ const pngSignature = "\x89PNG\r\n\x1a\n"
 // ErrStopped is the cause of every call that Stop cut short or refused.
 var ErrStopped = errors.New("scrambler: stopped for shutdown")
 
-// Client calls the Scrambler. It satisfies usecase.ScrambleSource and
-// usecase.SolutionChecker.
+// Client calls the Scrambler. It satisfies usecase.ScrambleSource,
+// usecase.SolutionSource and usecase.SolutionChecker.
 type Client struct {
 	httpClient *http.Client
 	baseURL    *url.URL
@@ -73,6 +74,7 @@ type Client struct {
 
 var (
 	_ usecase.ScrambleSource  = (*Client)(nil)
+	_ usecase.SolutionSource  = (*Client)(nil)
 	_ usecase.SolutionChecker = (*Client)(nil)
 )
 
@@ -233,6 +235,37 @@ func (c *Client) picture(ctx context.Context, p puzzle.Puzzle, link string) ([]b
 		return nil, err
 	}
 	return png, nil
+}
+
+// solutionResponse is the body of GET /v1/puzzles/{id}/solution. An empty
+// Solution is an answer, nothing to solve; nil means there was none.
+type solutionResponse struct {
+	Solution *string `json:"solution"`
+}
+
+// Solution returns moves that solve a scramble of p, or "" for one that leaves
+// p solved already. A scramble the Scrambler refuses is a *usecase.MovesError.
+func (c *Client) Solution(ctx context.Context, p puzzle.Puzzle, scramble string) (string, error) {
+	path := "/v1/puzzles/" + p.EventID() + "/solution"
+	route := "GET " + path
+	if p.EventID() == "" {
+		return "", &Error{Route: route, Err: fmt.Errorf("no event ID for %v", p)}
+	}
+	query := url.Values{"scramble": {scramble}}
+	var r solutionResponse
+	err := c.getMoves(ctx, route, path+"?"+query.Encode(), func(body io.Reader) error {
+		if err := json.UnmarshalRead(body, &r); err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		if r.Solution == nil {
+			return errors.New("the response has no solution")
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return *r.Solution, nil
 }
 
 // checkResponse is the body of GET /v1/puzzles/{id}/check. Solved is nil when
