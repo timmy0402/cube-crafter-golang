@@ -31,7 +31,9 @@ const MessageFlagEphemeral MessageFlags = 1 << 6
 
 // InteractionCallbackRequest is the body of
 // POST /interactions/{id}/{token}/callback. Data is the message of a type 4
-// or 7; Modal is the form of a type 9. A type 5 or 6 carries neither.
+// or 7; Modal is the form of a type 9. A type 6 carries neither, and neither
+// does a type 5, unless its reply is private: then Data has only
+// MessageFlagEphemeral, the one flag Discord takes there.
 type InteractionCallbackRequest struct {
 	Type  CallbackType    `json:"type"`
 	Data  *MessageRequest `json:"data,omitzero"`

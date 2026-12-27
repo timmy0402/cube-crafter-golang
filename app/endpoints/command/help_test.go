@@ -12,8 +12,8 @@ func TestHelp(t *testing.T) {
 	if e.Title != "Cube Crafter Help" || e.Color != embed.ColorBlue {
 		t.Errorf("embed = %q color %#x, want \"Cube Crafter Help\" in blue", e.Title, e.Color)
 	}
-	if len(e.Fields) != 11 {
-		t.Fatalf("embed has %d fields, want 11", len(e.Fields))
+	if len(e.Fields) != 12 {
+		t.Fatalf("embed has %d fields, want 12", len(e.Fields))
 	}
 	for _, f := range e.Fields {
 		if f.Name == "" || f.Value == "" {

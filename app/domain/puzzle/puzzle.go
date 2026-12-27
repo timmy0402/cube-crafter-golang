@@ -119,6 +119,15 @@ func (p Puzzle) EventID() string { return p.info().eventID }
 // IsNxN reports whether the puzzle is one of the cubes, 2x2 to 7x7.
 func (p Puzzle) IsNxN() bool { return p >= Cube2 && p <= Cube7 }
 
+// HasSolver reports whether the Scrambler can solve scrambles of the puzzle.
+func (p Puzzle) HasSolver() bool {
+	switch p {
+	case Cube2, Cube3, Pyraminx, Skewb:
+		return true
+	}
+	return false
+}
+
 // SessionsCap returns the most scrambles one /sessions may give for the
 // puzzle, or 0 if /sessions doesn't offer it.
 func (p Puzzle) SessionsCap() int { return p.info().sessionsCap }

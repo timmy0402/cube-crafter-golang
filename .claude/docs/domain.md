@@ -27,6 +27,7 @@ Reference behaviour, in the Python bot at `..\cube-crafter`:
 | `app/domain/domain.go` | Package doc only: states the import rule. |
 | `app/domain/domain_test.go` | The import guard: `allowedImport`, `TestAllowedImport`, `TestImportsOnlyStdlib`. |
 | `app/domain/puzzle/puzzle.go` | `Puzzle`, its 14 constants, `last`, the `infos` table, `All`, `Parse`, `ErrUnknown`. Package doc. |
+| `app/domain/puzzle/moves.go` | `CleanMoves`: turns the curly apostrophes and prime sign (`’ ‘ ′`) that phones type into `'`. It doesn't check the moves; the Scrambler does. |
 | `app/domain/solve/attempt.go` | `Centisecond`, `Attempt`, `NewAttempt`, `Effective`, `WithPlus2`, `WithDNF`, the errors. Package doc. |
 | `app/domain/solve/penalty.go` | `Penalty`, its three constants, `String`, `ParsePenalty`, `ErrUnknownPenalty`. |
 | `app/domain/solve/average.go` | `Mean`, `AverageOf`, `roundedMean`. |
@@ -71,6 +72,7 @@ The last three were added on 2026-12-26, when the API began to offer them; the P
 - **`Name`** is the label shown in command choices. The Python bot's embeds show the key (`PYRA`), not the label.
 - **`EventID`** is the WCA's own ID for the event, which the Scrambler API uses in its addresses (scrambler.md). It is never stored.
 - **`SessionsCap`** is the most scrambles one `/sessions` gives. Bigger cubes have longer scrambles, so fewer fit in Discord's 2,000-character message. 0 means `/sessions` doesn't offer the puzzle.
+- **`HasSolver`** says whether the Scrambler can solve the puzzle's scrambles: 2x2, 3x3, pyraminx and skewb. `/solve` offers only those.
 - **`/sessions` option values:** Python used the old Scrambler's codes (`TWO`) as its option values. The Go bot sends the keys (`2x2`), and the client converts with `EventID()` when it calls the Scrambler.
 - **`CheckSessions(n)`** holds the `/sessions` rule: `ErrNoSessions` for a puzzle it doesn't offer, `ErrTooFewScrambles` below 1, `ErrTooManyScrambles` above `SessionsCap`. **`MaxSessionsCap()`** (10) is the `count` option's maximum (scrambler.md).
 - **`All()`** returns the 14 in order, for building command choices. `All`, `Parse` and the table lookup all stop at the constant `last`, which is the end of `infos`, so a new puzzle needs only its constant, at the end, and its row in `infos`. `puzzle_type` is plain text with no list of values in the database, so it needs no migration.
@@ -217,7 +219,8 @@ No database, no network, no `TEST_DATABASE_URL`.
 | File | Covers |
 |---|---|
 | `domain_test.go` | The guard's rule on stdlib, domain (including the root `app/domain`, but not `app/domainx`), adapter, use-case, third-party and `C` paths; the walk over the real files. |
-| `puzzle/puzzle_test.go` | `All` order; every puzzle's key, name, cap and `IsNxN` (the first 11 against `_constants.py`), and its WCA event ID; `Parse` round trip and exact matching; invalid values. |
+| `puzzle/puzzle_test.go` | `All` order; every puzzle's key, name, cap and `IsNxN` (the first 11 against `_constants.py`), and its WCA event ID; `Parse` round trip and exact matching; which have a solver; invalid values. |
+| `puzzle/moves_test.go` | `CleanMoves`: each of the three characters, moves already plain, line breaks kept. |
 | `solve/penalty_test.go` | The stored strings; `ParsePenalty` round trip; strict rejection (`""`, `completed`, `dnf`, `"+2 "`). |
 | `solve/attempt_test.go` | `NewAttempt` truncation and both errors; `Effective` for each penalty; every `WithPlus2`/`WithDNF` transition, with `errors.Is` on each guard. |
 | `solve/average_test.go` | Every `test_wca_avg.py` case; `n < 3`; a +2 counting as `Raw + 2`; rounding at a third, two thirds and exactly half a centisecond; input never modified. |

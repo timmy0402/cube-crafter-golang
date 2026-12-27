@@ -91,6 +91,21 @@ func TestInvalidPuzzle(t *testing.T) {
 	}
 }
 
+func TestHasSolver(t *testing.T) {
+	var solved []Puzzle
+	for _, p := range All() {
+		if p.HasSolver() {
+			solved = append(solved, p)
+		}
+	}
+	if want := []Puzzle{Cube2, Cube3, Pyraminx, Skewb}; !slices.Equal(solved, want) {
+		t.Errorf("puzzles with a solver = %v, want %v", solved, want)
+	}
+	if Puzzle(0).HasSolver() {
+		t.Error("the zero Puzzle has a solver, want none")
+	}
+}
+
 func TestCheckSessions(t *testing.T) {
 	tests := []struct {
 		name string
