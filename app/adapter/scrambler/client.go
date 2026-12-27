@@ -1,5 +1,6 @@
 // Package scrambler is the client for the Scrambler: the Cube Crafter API
-// (https://api.cubecrafter.app/docs), which makes scrambles and draws them.
+// (https://api.cubecrafter.app/docs), which makes scrambles, draws them and
+// solves them.
 package scrambler
 
 import (
@@ -38,6 +39,8 @@ const (
 	// maxBodyBytes caps how much of a response is read. The largest picture is
 	// about 64 KB.
 	maxBodyBytes = 1 << 20
+	// maxErrorBytes caps how much of a failed response's body an Error repeats.
+	maxErrorBytes = 512
 	// maxRunningMany is how many calls of Many run at once; the others wait.
 	// Each can keep one of the Scrambler's eight threads busy for seconds, so
 	// without a limit eight of them would block every other command.
@@ -58,8 +61,8 @@ const pngSignature = "\x89PNG\r\n\x1a\n"
 // ErrStopped is the cause of every call that Stop cut short or refused.
 var ErrStopped = errors.New("scrambler: stopped for shutdown")
 
-// Client calls the Scrambler. It satisfies usecase.ScrambleSource and
-// usecase.TrainerSource.
+// Client calls the Scrambler. It satisfies usecase.ScrambleSource,
+// usecase.TrainerSource and usecase.SolutionSource.
 type Client struct {
 	httpClient *http.Client
 	baseURL    *url.URL
@@ -72,6 +75,7 @@ type Client struct {
 var (
 	_ usecase.ScrambleSource = (*Client)(nil)
 	_ usecase.TrainerSource  = (*Client)(nil)
+	_ usecase.SolutionSource = (*Client)(nil)
 )
 
 // NewClient returns a client that sends its requests with httpClient to the
@@ -105,6 +109,8 @@ type Error struct {
 	Route  string // the call, such as "GET /v1/puzzles/333/scrambles?count=1"
 	Status int    // the HTTP status, or 0 if there was no usable response
 	Err    error
+
+	detail string // why the Scrambler refused the request: a 400's "detail"
 }
 
 func (e *Error) Error() string { return "scrambler: " + e.Route + ": " + e.Err.Error() }
@@ -293,6 +299,56 @@ func (c *Client) picture(ctx context.Context, p puzzle.Puzzle, link string) ([]b
 	return png, nil
 }
 
+// solutionResponse is the body of GET /v1/puzzles/{id}/solution. An empty
+// Solution is an answer, nothing to solve; nil means there was none.
+type solutionResponse struct {
+	Solution *string `json:"solution"`
+}
+
+// Solution returns moves that solve a scramble of p, or "" for one that leaves
+// p solved already. A scramble the Scrambler refuses is a *usecase.MovesError.
+func (c *Client) Solution(ctx context.Context, p puzzle.Puzzle, scramble string) (string, error) {
+	path := "/v1/puzzles/" + p.EventID() + "/solution"
+	route := "GET " + path
+	if p.EventID() == "" {
+		return "", &Error{Route: route, Err: fmt.Errorf("no event ID for %v", p)}
+	}
+	query := url.Values{"scramble": {scramble}}
+	var r solutionResponse
+	err := c.getMoves(ctx, route, path+"?"+query.Encode(), func(body io.Reader) error {
+		if err := json.UnmarshalRead(body, &r); err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		if r.Solution == nil {
+			return errors.New("the response has no solution")
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return *r.Solution, nil
+}
+
+// problemResponse is the body of a refusal (RFC 9457, application/problem+json).
+type problemResponse struct {
+	Detail string `json:"detail"`
+}
+
+// getMoves is get for a request that holds moves a user gave. When the
+// Scrambler refuses them, a 400 that says why, the error is a
+// *usecase.MovesError instead of an *Error. A 400 that doesn't say why stays an
+// *Error: it is the request that was wrong, not the moves.
+//
+// route goes in the log, so it leaves the moves out.
+func (c *Client) getMoves(ctx context.Context, route, ref string, decode func(io.Reader) error) error {
+	err := c.get(ctx, route, ref, decode)
+	if e, ok := errors.AsType[*Error](err); ok && e.detail != "" {
+		return &usecase.MovesError{Detail: e.detail}
+	}
+	return err
+}
+
 // get sends GET ref, a path with its query, and hands a 200 response's body to
 // decode. It sends the request again after a 5xx or a failed connection, up to
 // maxRetries times, waiting longer each time. Stop ends it at any point.
@@ -354,11 +410,18 @@ func (c *Client) try(ctx context.Context, u string, decode func(io.Reader) error
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return resp.StatusCode >= 500, &Error{
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+		e := &Error{
 			Status: resp.StatusCode,
-			Err:    fmt.Errorf("%s: %s", resp.Status, body),
+			Err:    fmt.Errorf("%s: %s", resp.Status, body[:min(len(body), maxErrorBytes)]),
 		}
+		if resp.StatusCode == http.StatusBadRequest {
+			var problem problemResponse
+			if json.Unmarshal(body, &problem) == nil {
+				e.detail = strings.TrimSpace(problem.Detail)
+			}
+		}
+		return resp.StatusCode >= 500, e
 	}
 	if err := decode(io.LimitReader(resp.Body, maxBodyBytes)); err != nil {
 		return false, &Error{Status: resp.StatusCode, Err: err}

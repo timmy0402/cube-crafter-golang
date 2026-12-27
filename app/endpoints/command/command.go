@@ -52,6 +52,7 @@ type Deps struct {
 	AdjustSolve   AdjustSolve
 	GetScramble   GetScramble
 	GetSessions   GetSessions
+	SolveScramble SolveScramble
 	Leaderboard   Leaderboard
 	StartDaily    StartDaily
 	// GetTrainerCase gives /train its scramble.
@@ -88,6 +89,9 @@ type (
 	GetSessions interface {
 		Execute(ctx context.Context, p puzzle.Puzzle, n int) ([]string, error)
 	}
+	SolveScramble interface {
+		Execute(ctx context.Context, p puzzle.Puzzle, scramble string) (usecase.SolveScrambleResult, error)
+	}
 	Leaderboard interface {
 		Execute(ctx context.Context, guildID int64) (usecase.LeaderboardResult, error)
 	}
@@ -116,6 +120,7 @@ func All(deps Deps) []Command {
 		adjustTime(deps.AdjustSolve),
 		scramble(deps.GetScramble, deps.Timers),
 		sessions(deps.GetSessions),
+		solveScramble(deps.SolveScramble),
 		leaderboard(deps.Leaderboard),
 		stopwatch(deps.Timers),
 		dailyReminder(deps.ShowReminder, deps.DisableReminder),

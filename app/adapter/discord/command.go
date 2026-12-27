@@ -46,6 +46,10 @@ type CommandOptionRequest struct {
 	// outside them before the bot sees it.
 	MinValue *int `json:"min_value,omitzero"`
 	MaxValue *int `json:"max_value,omitzero"`
+	// MaxLength is the most characters a string option takes, 1-6000, or 0 for
+	// no limit of its own. Discord refuses a longer value before the bot sees
+	// it.
+	MaxLength int `json:"max_length,omitzero"`
 }
 
 // OptionChoiceRequest is one fixed choice for a string, integer or number

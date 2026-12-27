@@ -136,6 +136,140 @@ func TestDoesNotRetryClientErrors(t *testing.T) {
 	}
 }
 
+// Only a 400 that says why is a refusal of the user's moves. Every other
+// failure is the Scrambler's or the request's, and a 400 is never sent again.
+func TestGetMovesRefused(t *testing.T) {
+	const reason = "Not a valid 3x3x3 Cube scramble: move 3, Q, is unknown or can't be done there"
+	long := strings.Repeat("Q", 5000)
+	tests := []struct {
+		name     string
+		status   int
+		body     string
+		detail   string // of the MovesError; empty when the error is an *Error
+		requests int
+	}{
+		{"a 400 with a detail", 400, `{"detail": "` + reason + `", "status": 400, "title": "Bad Request"}`, reason, 1},
+		{"a detail longer than an Error repeats", 400, `{"detail": "` + long + `"}`, long, 1},
+		{"a 400 without a detail", 400, `{"status": 400, "error": "Bad Request", "path": "/v1/puzzles/333/solution"}`, "", 1},
+		{"a 400 with a blank detail", 400, `{"detail": " "}`, "", 1},
+		{"a 400 that isn't JSON", 400, "<html>oops</html>", "", 1},
+		{"a 404 with a detail", 404, `{"detail": "There is no puzzle 334."}`, "", 1},
+		{"a 503 with a detail", 503, `{"detail": "busy"}`, "", 6},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &fakeScrambler{statuses: slices.Repeat([]int{tt.status}, 10), failure: tt.body}
+			err := testClient(t, fake, 0).getMoves(t.Context(), "GET /moves", "/moves?scramble=R+U+Q", func(io.Reader) error {
+				t.Error("a failed answer was decoded")
+				return nil
+			})
+			moves, refused := errors.AsType[*usecase.MovesError](err)
+			if refused != (tt.detail != "") {
+				t.Fatalf("err = %v, want a MovesError: %v", err, tt.detail != "")
+			}
+			if refused && moves.Detail != tt.detail {
+				t.Errorf("detail = %q, want %q", moves.Detail, tt.detail)
+			}
+			if errors.Is(err, usecase.ErrScramblerUnavailable) == refused {
+				t.Errorf("err = %v, want it to match ErrScramblerUnavailable only when no moves are refused", err)
+			}
+			if n := len(fake.requests()); n != tt.requests {
+				t.Errorf("sent %d requests, want %d", n, tt.requests)
+			}
+		})
+	}
+}
+
+// The scramble reaches the Scrambler as the user gave it: a bare "+" would mean
+// a space.
+func TestSolution(t *testing.T) {
+	fake := &fakeScrambler{solution: `{"puzzle":"333","solution":"F U2 R'"}`}
+	const scramble = "R++ U2' D--\nF & B"
+	got, err := testClient(t, fake, 0).Solution(t.Context(), puzzle.Cube3, scramble)
+	if err != nil || got != "F U2 R'" {
+		t.Fatalf("Solution = %q, %v; want F U2 R'", got, err)
+	}
+	requests := fake.requests()
+	if len(requests) != 1 {
+		t.Fatalf("requests = %q, want 1", requests)
+	}
+	query, ok := strings.CutPrefix(requests[0], "GET /v1/puzzles/333/solution?")
+	if !ok {
+		t.Fatalf("request = %q, want a 3x3 solution", requests[0])
+	}
+	q, err := url.ParseQuery(query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(q) != 1 || q.Get("scramble") != scramble {
+		t.Errorf("query = %v, want only the scramble %q", q, scramble)
+	}
+}
+
+// An empty solution is an answer: the scramble leaves the puzzle solved. An
+// answer with no solution in it is a failure, and isn't asked for again.
+func TestSolutionAnswers(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		ok   bool
+	}{
+		{"already solved", `{"puzzle":"333","solution":""}`, true},
+		{"no solution", `{"puzzle":"333"}`, false},
+		{"a null solution", `{"puzzle":"333","solution":null}`, false},
+		{"not JSON", "<html>oops</html>", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &fakeScrambler{solution: tt.body}
+			got, err := testClient(t, fake, 0).Solution(t.Context(), puzzle.Cube3, "R R'")
+			if got != "" || (err == nil) != tt.ok {
+				t.Errorf("Solution = %q, %v; want an empty one, and success: %v", got, err, tt.ok)
+			}
+			if !tt.ok && !errors.Is(err, usecase.ErrScramblerUnavailable) {
+				t.Errorf("err = %v, want ErrScramblerUnavailable", err)
+			}
+			if n := len(fake.requests()); n != 1 {
+				t.Errorf("sent %d requests, want 1", n)
+			}
+		})
+	}
+}
+
+// A refused scramble is a MovesError. A failure's error names the call without
+// the scramble, since it goes in the log.
+func TestSolutionErrors(t *testing.T) {
+	fake := &fakeScrambler{statuses: []int{400}, failure: `{"detail": "move 3, Q, is unknown or can't be done there"}`}
+	_, err := testClient(t, fake, 0).Solution(t.Context(), puzzle.Cube3, "R U Q")
+	if moves, ok := errors.AsType[*usecase.MovesError](err); !ok || moves.Detail != "move 3, Q, is unknown or can't be done there" {
+		t.Errorf("err = %v, want a MovesError with the Scrambler's detail", err)
+	}
+
+	fake = &fakeScrambler{statuses: slices.Repeat([]int{http.StatusBadGateway}, 6)}
+	_, err = testClient(t, fake, 0).Solution(t.Context(), puzzle.Cube3, "R U Q")
+	e, ok := errors.AsType[*Error](err)
+	if !ok || e.Route != "GET /v1/puzzles/333/solution" || !errors.Is(err, usecase.ErrScramblerUnavailable) {
+		t.Errorf("err = %#v, want an *Error for GET /v1/puzzles/333/solution", err)
+	}
+	if n := len(fake.requests()); n != 6 {
+		t.Errorf("sent %d requests, want 6: a 502 is sent again", n)
+	}
+}
+
+// One and Many send no moves of a user's, so a 400 with a detail is a failure
+// like any other.
+func TestScramblesNeverRefuseMoves(t *testing.T) {
+	fake := &fakeScrambler{statuses: []int{400, 400}, failure: `{"detail": "count must be between 1 and 25"}`}
+	c := testClient(t, fake, 0)
+	_, oneErr := c.One(t.Context(), puzzle.Cube3)
+	_, manyErr := c.Many(t.Context(), puzzle.Cube3, 5)
+	for _, err := range []error{oneErr, manyErr} {
+		if _, ok := errors.AsType[*usecase.MovesError](err); ok || !errors.Is(err, usecase.ErrScramblerUnavailable) {
+			t.Errorf("err = %v, want ErrScramblerUnavailable and no MovesError", err)
+		}
+	}
+}
+
 func TestRetriesFailedConnections(t *testing.T) {
 	var calls atomic.Int32
 	c := clientFor(t, &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -350,6 +484,9 @@ func TestInvalidPuzzleSendsNothing(t *testing.T) {
 	}
 	if _, err := c.Many(t.Context(), 0, 1); err == nil {
 		t.Error("Many(invalid puzzle) succeeded")
+	}
+	if _, err := c.Solution(t.Context(), 0, "R"); err == nil {
+		t.Error("Solution(invalid puzzle) succeeded")
 	}
 	if requests := fake.requests(); len(requests) != 0 {
 		t.Errorf("sent %q, want nothing", requests)

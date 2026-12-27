@@ -11,6 +11,7 @@ func Help() discord.EmbedRequest {
 		Fields: []discord.EmbedFieldRequest{
 			{Name: "/scramble", Value: "Generate a scramble for various puzzles"},
 			{Name: "/sessions", Value: "Generate multiple scrambles of the same puzzles"},
+			{Name: "/solve", Value: "Get a solution for a scramble"},
 			{Name: "/stopwatch", Value: "Interactive timer to record your solves"},
 			{Name: "/time", Value: "View your recent times and WCA averages"},
 			{Name: "/adjust_time", Value: "Add 2 seconds penalty or flag as DNF"},

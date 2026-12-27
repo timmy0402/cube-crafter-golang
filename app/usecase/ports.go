@@ -125,6 +125,25 @@ type TrainerSource interface {
 	Case(ctx context.Context, set, caseID string) (TrainerCase, error)
 }
 
+// SolutionSource solves scrambles.
+type SolutionSource interface {
+	// Solution returns moves that solve a scramble of p, or "" for one that
+	// leaves p solved already. Its error is a *MovesError when the scramble is
+	// refused; any other wraps ErrScramblerUnavailable. Only a puzzle with
+	// HasSolver has solutions.
+	Solution(ctx context.Context, p puzzle.Puzzle, scramble string) (string, error)
+}
+
+// MovesError is returned for moves a user gave that the Scrambler refuses, such
+// as a typo. The Scrambler works, so it doesn't match ErrScramblerUnavailable.
+type MovesError struct {
+	// Detail is the Scrambler's reason, a sentence to show the user. It repeats
+	// the start of the move it is about.
+	Detail string
+}
+
+func (e *MovesError) Error() string { return "usecase: moves refused: " + e.Detail }
+
 // Guild is a Discord server, as a leaderboard needs it.
 type Guild struct {
 	Name string

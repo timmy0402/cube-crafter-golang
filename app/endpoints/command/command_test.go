@@ -103,8 +103,8 @@ func TestCommandRoutes(t *testing.T) {
 
 // checkOptions checks a command's options against Discord's rules: at most 25,
 // valid lowercase unique names, a description of 1-100 characters, required
-// options before optional ones, and at most 25 choices with 1-100 character
-// labels.
+// options before optional ones, at most 25 choices with 1-100 character labels,
+// and a maximum length of 1-6000 on string options only.
 func checkOptions(t *testing.T, command string, opts []discord.CommandOptionRequest) {
 	t.Helper()
 	if len(opts) > 25 {
@@ -128,6 +128,12 @@ func checkOptions(t *testing.T, command string, opts []discord.CommandOptionRequ
 			t.Errorf("%q: required option after an optional one", where)
 		}
 		optional = optional || !o.Required
+		if o.MaxLength < 0 || o.MaxLength > 6000 {
+			t.Errorf("%q: maximum length %d, want 1-6000, or 0 for none", where, o.MaxLength)
+		}
+		if o.MaxLength != 0 && o.Type != discord.OptionString {
+			t.Errorf("%q: maximum length on an option of type %d, want only on a string", where, o.Type)
+		}
 		if len(o.Choices) > 25 {
 			t.Errorf("%q: %d choices, want at most 25", where, len(o.Choices))
 		}
