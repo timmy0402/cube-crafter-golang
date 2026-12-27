@@ -11,7 +11,7 @@ func TestAll(t *testing.T) {
 	for _, p := range All() {
 		keys = append(keys, p.Key())
 	}
-	want := []string{"2x2", "3x3", "4x4", "5x5", "6x6", "7x7", "PYRA", "SQ1", "MEGA", "SKEWB", "CLOCK"}
+	want := []string{"2x2", "3x3", "4x4", "5x5", "6x6", "7x7", "PYRA", "SQ1", "MEGA", "SKEWB", "CLOCK", "FTO", "3x3OH", "3x3BLD"}
 	if !slices.Equal(keys, want) {
 		t.Errorf("All() keys = %q, want %q", keys, want)
 	}
@@ -36,6 +36,9 @@ func TestPuzzleInfo(t *testing.T) {
 		{Megaminx, "MEGA", "megaminx", "minx", 0, false},
 		{Skewb, "SKEWB", "skewb", "skewb", 0, false},
 		{Clock, "CLOCK", "clock", "clock", 0, false},
+		{FTO, "FTO", "FTO", "fto", 0, false},
+		{Cube3OH, "3x3OH", "3x3 one-handed", "333oh", 0, false},
+		{Cube3BLD, "3x3BLD", "3x3 blindfolded", "333bf", 0, false},
 	}
 	if len(tests) != len(All()) {
 		t.Fatalf("table has %d puzzles, All() has %d", len(tests), len(All()))
@@ -78,7 +81,7 @@ func TestParse(t *testing.T) {
 }
 
 func TestInvalidPuzzle(t *testing.T) {
-	for _, p := range []Puzzle{0, Clock + 1, 255} {
+	for _, p := range []Puzzle{0, last + 1, 255} {
 		if p.Key() != "" || p.Name() != "" || p.EventID() != "" || p.SessionsCap() != 0 || p.IsNxN() {
 			t.Errorf("Puzzle(%d) has info, want none", uint8(p))
 		}

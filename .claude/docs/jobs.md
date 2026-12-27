@@ -66,7 +66,7 @@ job: runtime goroutines=… heap_mb=… sys_mb=… pool_total=… pool_acquired=
 | `heap_mb`, `sys_mb` | `runtime.ReadMemStats`: `HeapAlloc`, `Sys`, in MiB to one decimal | The heap rises and falls with the garbage collector; `sys_mb` is what the process got from the OS |
 | `pool_total`, `pool_acquired`, `pool_idle`, `pool_max` | `pgxpool.Stat`: `TotalConns`, `AcquiredConns`, `IdleConns`, `MaxConns` (10) | `pool_acquired` back at 0 when quiet; one stuck above 0 is a connection never released |
 | `pool_waits`, `pool_wait` | `EmptyAcquireCount`, `EmptyAcquireWaitTime` (cumulative since start; the wait rounded to the millisecond) | Requests that found no idle connection and waited. Growing steadily means the pool is too small for the load |
-| `timers` | `session.Store.Len()` | Every timer times out after 6 idle minutes, so this returns to 0 when nobody is using one |
+| `timers` | `session.Store.Len()` | Every timer times out after 6 idle minutes, or 14 while it is running, so this returns to 0 when nobody is using one |
 | `guilds` | `GuildCount()` | The server count, as the status shows it |
 
 `job` doesn't import pgx: `cmd/main.go` passes `Deps.Pool`, a closure over `pool.Stat()` returning `job.PoolStats`. Tests: `TestRuntimeJobLogs` (`runtime_test.go`), `TestStoreLen` (`session_test.go`).
