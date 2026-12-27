@@ -73,7 +73,7 @@ The last three were added on 2026-12-26, when the API began to offer them; the P
 - **`SessionsCap`** is the most scrambles one `/sessions` gives. Bigger cubes have longer scrambles, so fewer fit in Discord's 2,000-character message. 0 means `/sessions` doesn't offer the puzzle.
 - **`/sessions` option values:** Python used the old Scrambler's codes (`TWO`) as its option values. The Go bot sends the keys (`2x2`), and the client converts with `EventID()` when it calls the Scrambler.
 - **`CheckSessions(n)`** holds the `/sessions` rule: `ErrNoSessions` for a puzzle it doesn't offer, `ErrTooFewScrambles` below 1, `ErrTooManyScrambles` above `SessionsCap`. **`MaxSessionsCap()`** (10) is the `count` option's maximum (scrambler.md).
-- **`All()`** returns the 14 in order, for building command choices. `All`, `Parse` and the table lookup all stop at the constant `last`, so a new puzzle goes at the end, in `infos`, and in `last`. `puzzle_type` is plain text with no list of values in the database, so it needs no migration.
+- **`All()`** returns the 14 in order, for building command choices. `All`, `Parse` and the table lookup all stop at the constant `last`, which is the end of `infos`, so a new puzzle needs only its constant, at the end, and its row in `infos`. `puzzle_type` is plain text with no list of values in the database, so it needs no migration.
 
 ## `solve`
 

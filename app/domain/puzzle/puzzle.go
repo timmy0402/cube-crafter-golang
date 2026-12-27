@@ -33,8 +33,8 @@ const (
 	Cube3BLD // 3x3, blindfolded
 )
 
-// last is the puzzle with the highest number: move it when adding one.
-const last = Cube3BLD
+// last is the puzzle with the highest number, the last one in infos.
+const last = Puzzle(len(infos) - 1)
 
 // ErrUnknown is returned by Parse for a key that names no puzzle.
 var ErrUnknown = errors.New("puzzle: unknown puzzle")
