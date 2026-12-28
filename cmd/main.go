@@ -118,6 +118,7 @@ func run(logger *slog.Logger) error {
 	}
 	// Timers live only in memory: a restart loses them.
 	timers := session.NewStore(session.IdleTimeout, component.TimerExpired(discordService, logger))
+	trainerCases := usecase.NewGetTrainerCase(scrambles)
 	commands := command.All(command.Deps{
 		AppID:           appID,
 		SolveHistory:    usecase.NewSolveHistory(db, db),
@@ -130,6 +131,7 @@ func run(logger *slog.Logger) error {
 		CheckSolution:   usecase.NewCheckSolution(scrambles),
 		Leaderboard:     usecase.NewLeaderboard(members, db, usecase.ClockFunc(time.Now)),
 		StartDaily:      usecase.NewStartDaily(db, db, db, usecase.ClockFunc(time.Now)),
+		GetTrainerCase:  trainerCases,
 		ShowReminder:    usecase.NewShowReminder(db, db),
 		DisableReminder: usecase.NewDisableReminder(db, db),
 		Timers:          timers,
@@ -152,10 +154,11 @@ func run(logger *slog.Logger) error {
 		}
 	}
 	for _, rt := range component.All(component.Deps{
-		Timers:      timers,
-		RecordSolve: usecase.NewRecordSolve(txm),
-		SetReminder: usecase.NewSetReminder(txm),
-		Algorithms:  algorithms,
+		Timers:         timers,
+		RecordSolve:    usecase.NewRecordSolve(txm),
+		SetReminder:    usecase.NewSetReminder(txm),
+		GetTrainerCase: trainerCases,
+		Algorithms:     algorithms,
 	}) {
 		router.Component(rt.Pattern, rt.Handler)
 	}

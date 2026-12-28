@@ -91,8 +91,9 @@ func (f TxFunc) WithTx(ctx context.Context, fn func(tx Store) error) error {
 	return f(ctx, fn)
 }
 
-// ErrScramblerUnavailable is wrapped by every error a ScrambleSource returns:
-// the Scrambler failed, timed out or answered with something unusable.
+// ErrScramblerUnavailable is wrapped by every error a ScrambleSource or a
+// TrainerSource returns: the Scrambler failed, timed out or answered with
+// something unusable.
 var ErrScramblerUnavailable = errors.New("usecase: the Scrambler is unavailable")
 
 // Scramble is one scramble with its picture.
@@ -107,6 +108,21 @@ type ScrambleSource interface {
 	One(ctx context.Context, p puzzle.Puzzle) (Scramble, error)
 	// Many returns n scrambles of p, without pictures.
 	Many(ctx context.Context, p puzzle.Puzzle, n int) ([]string, error)
+}
+
+// TrainerCase is a case of an algorithm set, with a 3x3 scramble that leads to
+// it.
+type TrainerCase struct {
+	ID       string // as its set names it, such as "Aa" or "21"
+	Scramble Scramble
+}
+
+// TrainerSource gives scrambles that lead to a case to practice. Its errors
+// wrap ErrScramblerUnavailable.
+type TrainerSource interface {
+	// Case returns the case of set (such as "pll") with this ID, or a random
+	// one if caseID is empty.
+	Case(ctx context.Context, set, caseID string) (TrainerCase, error)
 }
 
 // SolutionSource solves scrambles.

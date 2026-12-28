@@ -39,6 +39,7 @@ Commands
 | `/delete_time [id]` | Removes a specific solve from your history using its TimeID. |
 | `/oll [group]` | View OLL algorithms with visual guides and pagination. |
 | `/pll [group]` | View PLL algorithms with visual guides and pagination. |
+| `/train [set] [case]` | Practice PLL, OLL or F2L cases with scrambles that lead to them. Without a case, you get random ones. |
 | `/daily` | View the daily scramble with timer. |
 | `/reminder` | Opt-in to daily reminder on your timezone. |
 | `/leaderboard` | View the ranking of daily solve in current server. |

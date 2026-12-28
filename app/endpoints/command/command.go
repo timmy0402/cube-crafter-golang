@@ -56,6 +56,8 @@ type Deps struct {
 	CheckSolution CheckSolution
 	Leaderboard   Leaderboard
 	StartDaily    StartDaily
+	// GetTrainerCase gives /train its scramble.
+	GetTrainerCase GetTrainerCase
 	// ShowReminder and DisableReminder answer /reminder show and disable;
 	// setting a reminder goes on in the component routes.
 	ShowReminder    ShowReminder
@@ -100,6 +102,9 @@ type (
 	StartDaily interface {
 		Execute(ctx context.Context, discordID int64) (usecase.StartDailyResult, error)
 	}
+	GetTrainerCase interface {
+		Execute(ctx context.Context, set, caseID string) (usecase.TrainerCase, error)
+	}
 	ShowReminder interface {
 		Execute(ctx context.Context, discordID int64) (r reminder.Reminder, ok bool, err error)
 	}
@@ -127,6 +132,7 @@ func All(deps Deps) []Command {
 		oll(deps.Algorithms),
 		pll(deps.Algorithms),
 		check(deps.CheckSolution),
+		train(deps.GetTrainerCase),
 	}
 }
 

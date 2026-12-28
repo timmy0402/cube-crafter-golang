@@ -3,6 +3,7 @@ package component
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 
 	"cubecrafter/app/adapter/discord"
@@ -140,7 +141,7 @@ func algorithmRoutes(images catalog.Images) []Route {
 func algOwner(ctx context.Context, in *discord.Interaction) (catalog.Set, *discord.InteractionCallbackRequest) {
 	s, ok := catalog.ParseSet(endpoints.PathValue(ctx, "set"))
 	owner, err := strconv.ParseInt(endpoints.PathValue(ctx, "owner"), 10, 64)
-	if !ok || err != nil {
+	if !ok || !slices.Contains(catalog.Sets, s) || err != nil {
 		return 0, ephemeral(embed.UnknownComponent)
 	}
 	if in.User.ID != owner {
