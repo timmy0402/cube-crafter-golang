@@ -160,6 +160,7 @@ func TestAlgorithmUnknownComponent(t *testing.T) {
 	h := newHarness(t, Deps{Algorithms: algorithmImages(t)})
 	for _, id := range []string{
 		"alg/zbll/500/dot/0/next",
+		"alg/f2l/500/dot/0/next", // a set with no guide
 		"alg/oll/someone/dot/0/next",
 		"alg/oll/500/no-such-group/0/next",
 		"alg/oll/500/edges-only/0/next", // a PLL group among OLL's
@@ -172,6 +173,7 @@ func TestAlgorithmUnknownComponent(t *testing.T) {
 	}
 	h.choose("alg/oll/500", "no-such-group", ownerID).ephemeral(t, embed.UnknownComponent)
 	h.choose("alg/zbll/500", "dot", ownerID).ephemeral(t, embed.UnknownComponent)
+	h.choose("alg/f2l/500", "dot", otherID).ephemeral(t, embed.UnknownComponent)
 }
 
 // A page whose picture didn't load sends attachments: [], so the previous

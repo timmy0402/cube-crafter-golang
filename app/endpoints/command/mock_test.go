@@ -213,6 +213,21 @@ func (f *fakeStartDaily) Execute(_ context.Context, discordID int64) (usecase.St
 	return f.res, f.err
 }
 
+// fakeGetTrainerCase answers with res and err, and records what it was asked for.
+type fakeGetTrainerCase struct {
+	res usecase.TrainerCase
+	err error
+
+	gotSet, gotCase string
+	calls           int
+}
+
+func (f *fakeGetTrainerCase) Execute(_ context.Context, set, caseID string) (usecase.TrainerCase, error) {
+	f.gotSet, f.gotCase = set, caseID
+	f.calls++
+	return f.res, f.err
+}
+
 type fakeShowReminder struct {
 	r     reminder.Reminder
 	ok    bool

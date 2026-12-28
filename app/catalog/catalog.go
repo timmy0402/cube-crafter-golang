@@ -1,13 +1,17 @@
 // Package catalog holds the OLL and PLL algorithms that /oll and /pll show,
-// their groups, and the pictures of their cases (preload.go). The algorithms
-// are compiled in; the pictures are read from storage at startup.
+// their groups, and the pictures of their cases (preload.go). It also holds the
+// F2L algorithms, which only /train shows, with no groups and no pictures. The
+// algorithms are compiled in; the pictures are read from storage at startup.
 package catalog
 
 import (
+	"cmp"
 	_ "embed"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -16,16 +20,22 @@ import (
 //go:embed algorithms.json
 var algorithmsJSON []byte
 
-// Set is a set of algorithms: OLL or PLL. The zero Set is neither.
+// Set is a set of algorithms: OLL, PLL or F2L. The zero Set is none of them.
 type Set int
 
 const (
 	OLL Set = iota + 1
 	PLL
+	F2L
 )
 
-// Sets are both sets, OLL first.
+// Sets are the sets with groups and pictures, which /oll and /pll show and
+// Preload reads: OLL first.
 var Sets = []Set{OLL, PLL}
+
+// TrainerSets are the sets /train practices, in the order it offers them. They
+// are every set there is.
+var TrainerSets = []Set{PLL, OLL, F2L}
 
 // Key is the set's key in custom IDs, storage keys and command names: "oll".
 func (s Set) Key() string {
@@ -34,6 +44,8 @@ func (s Set) Key() string {
 		return "oll"
 	case PLL:
 		return "pll"
+	case F2L:
+		return "f2l"
 	}
 	return ""
 }
@@ -43,9 +55,9 @@ func (s Set) Name() string {
 	return strings.ToUpper(s.Key())
 }
 
-// ParseSet returns the set with this key.
+// ParseSet returns the set with this key, one of TrainerSets.
 func ParseSet(key string) (Set, bool) {
-	for _, s := range Sets {
+	for _, s := range TrainerSets {
 		if s.Key() == key {
 			return s, true
 		}
@@ -117,7 +129,7 @@ func load(data []byte, cases map[Set]map[string][]string) (map[Set]map[string]st
 	}
 	m := make(map[Set]map[string]string)
 	g := make(map[Set][]Group)
-	for _, s := range Sets {
+	for _, s := range TrainerSets {
 		m[s] = byKey[s.Key()]
 		for name, ids := range cases[s] {
 			grp := Group{Slug: strings.ReplaceAll(strings.ToLower(name), " ", "-"), Name: name}
@@ -148,4 +160,26 @@ func GroupBySlug(s Set, slug string) (Group, bool) {
 		return Group{}, false
 	}
 	return groups[s][i], true
+}
+
+// CaseIDs returns the IDs of the set's cases, in number order for OLL and F2L
+// and in alphabetical order for PLL.
+func CaseIDs(s Set) []string {
+	return slices.SortedFunc(maps.Keys(moves[s]), func(a, b string) int {
+		// A PLL ID isn't a number, so both are 0 and the letters decide.
+		na, _ := strconv.Atoi(a)
+		nb, _ := strconv.Atoi(b)
+		return cmp.Or(cmp.Compare(na, nb), strings.Compare(a, b))
+	})
+}
+
+// FindCase returns the set's case with this ID, whose case doesn't matter:
+// "aa" finds PLL's Aa.
+func FindCase(s Set, id string) (Case, bool) {
+	for known, mv := range moves[s] {
+		if strings.EqualFold(known, id) {
+			return Case{ID: known, Moves: mv}, true
+		}
+	}
+	return Case{}, false
 }
