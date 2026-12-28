@@ -231,8 +231,9 @@ func (c *Client) Case(ctx context.Context, set, caseID string) (usecase.TrainerC
 	if caseID != "" {
 		path += "&case=" + url.QueryEscape(caseID)
 	}
+	route := "GET " + path
 	var r trainerResponse
-	err := c.get(ctx, "GET "+path, path, func(body io.Reader) error {
+	err := c.get(ctx, route, path, func(body io.Reader) error {
 		if err := json.UnmarshalRead(body, &r); err != nil {
 			return fmt.Errorf("decode: %w", err)
 		}
