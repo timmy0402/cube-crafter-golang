@@ -189,6 +189,19 @@ func (f *fakeSolveScramble) Execute(_ context.Context, p puzzle.Puzzle, scramble
 	return f.res, f.err
 }
 
+type fakeCheckSolution struct {
+	solved bool
+	err    error
+	got    usecase.CheckSolutionInput
+	calls  int
+}
+
+func (f *fakeCheckSolution) Execute(_ context.Context, in usecase.CheckSolutionInput) (bool, error) {
+	f.got = in
+	f.calls++
+	return f.solved, f.err
+}
+
 type fakeLeaderboard struct {
 	res      usecase.LeaderboardResult
 	err      error

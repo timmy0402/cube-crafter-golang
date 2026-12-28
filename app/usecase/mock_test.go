@@ -386,6 +386,21 @@ func (f *fakeSolutionSource) Solution(_ context.Context, p puzzle.Puzzle, scramb
 	return f.solution, f.err
 }
 
+// fakeSolutionChecker answers with solved and err, and records what it was
+// asked to check.
+type fakeSolutionChecker struct {
+	solved bool
+	err    error
+
+	puzzle             puzzle.Puzzle
+	scramble, solution string
+}
+
+func (f *fakeSolutionChecker) Check(_ context.Context, p puzzle.Puzzle, scramble, solution string) (bool, error) {
+	f.puzzle, f.scramble, f.solution = p, scramble, solution
+	return f.solved, f.err
+}
+
 // fakeNotifier records whom it reminded. errs makes the reminder to a Discord
 // ID fail; onSend, when set, runs at the start of every call.
 type fakeNotifier struct {
