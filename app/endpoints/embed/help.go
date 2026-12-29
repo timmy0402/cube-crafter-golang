@@ -16,7 +16,7 @@ func Help() discord.EmbedRequest {
 			{Name: "/time", Value: "View your recent times and WCA averages"},
 			{Name: "/adjust_time", Value: "Add 2 seconds penalty or flag as DNF"},
 			{Name: "/delete_time", Value: "Remove an incorrect time record"},
-			{Name: "/personal_bests", Value: "View your personal bests for the specified puzzle"},
+			{Name: "/personal_bests", Value: "View your personal bests for the specified puzzle, and your 3x3 level (sub-30, sub-20…)"},
 			{Name: "/oll / /pll", Value: "Reference library for CFOP algorithms"},
 			{Name: "/train", Value: "Practice PLL, OLL and F2L cases with scrambles that lead to them"},
 			{Name: "/check", Value: "Check whether your solution solves a scramble"},

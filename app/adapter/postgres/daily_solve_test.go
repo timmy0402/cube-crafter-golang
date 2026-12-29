@@ -7,6 +7,7 @@ import (
 
 	"cubecrafter/app/domain/challenge"
 	"cubecrafter/app/domain/civil"
+	"cubecrafter/app/domain/puzzle"
 	"cubecrafter/app/domain/solve"
 )
 
@@ -98,6 +99,18 @@ func TestLeaderboardManyMembers(t *testing.T) {
 	enter(2999, dec7, attempt(800, solve.PenaltyNone, time.Time{}))      // another day
 	enter(members+1, dec8, attempt(700, solve.PenaltyNone, time.Time{})) // not a member
 
+	// A level comes from the best 3x3 Ao12 only, and an entry whose user has no
+	// 3x3 bests still counts.
+	setAo12 := func(discordID int64, p puzzle.Puzzle, ao12 time.Duration) {
+		t.Helper()
+		if err := c.UpsertUserStat(t.Context(), userID(discordID), p, solve.PersonalBests{Ao12: &ao12}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setAo12(1, puzzle.Cube3, centis(1650))
+	setAo12(1, puzzle.Cube2, centis(550))
+	setAo12(1500, puzzle.Cube4, centis(4000))
+
 	ids := make([]int64, members)
 	for i := range members {
 		ids[i] = int64(i + 1)
@@ -108,7 +121,7 @@ func TestLeaderboardManyMembers(t *testing.T) {
 	}
 	challenge.Rank(standings)
 	want := []challenge.Standing{
-		{Username: "user1", Attempt: attempt(1500, solve.PenaltyNone, time.Time{})},
+		{Username: "user1", Attempt: attempt(1500, solve.PenaltyNone, time.Time{}), Level: 20},
 		{Username: "user1500", Attempt: attempt(1400, solve.PenaltyPlus2, time.Time{})},
 		{Username: "user3000", Attempt: attempt(1300, solve.PenaltyDNF, time.Time{})},
 	}

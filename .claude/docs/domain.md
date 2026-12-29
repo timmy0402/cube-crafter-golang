@@ -1,6 +1,6 @@
 # Domain rules (`app/domain`)
 
-`app/domain` holds the bot's rules as plain Go types and functions, with no database, Discord or network behind them. The adapters convert to and from these types, and the use cases work in them. All five packages from Build Plan section 3 are built: `puzzle`, `solve`, `challenge`, `reminder` and `user`. There is also `civil`, for calendar dates.
+`app/domain` holds the bot's rules as plain Go types and functions, with no database, Discord or network behind them. The adapters convert to and from these types, and the use cases work in them. All five packages from Build Plan section 3 are built: `puzzle`, `solve`, `challenge`, `reminder` and `user`. There are also `civil`, for calendar dates, and `level`, for the 3x3 levels (sub-20), added after the port.
 
 Fixed choices:
 - Domain code imports only the stdlib and other domain packages. A test enforces this.
@@ -34,6 +34,7 @@ Reference behaviour, in the Python bot at `..\cube-crafter`:
 | `app/domain/solve/bests.go` | `PersonalBests`, `BestsFrom`, `bestAverage`. |
 | `app/domain/civil/civil.go` | `Date`, `DateOf`, `String`, `IsZero`, `Compare`, `Before`. Package doc. |
 | `app/domain/challenge/challenge.go` | `Puzzle` (3x3), `DateFor`, `Daily`, `Entry`, `Standing`, `Rank`, `ErrAlreadyEntered`. Package doc. |
+| `app/domain/level/level.go` | `Puzzle` (3x3), `Level`, the `barriers`, `Of`, `Next`, `Gap`. Package doc. |
 | `app/domain/reminder/reminder.go` | `Schedule`, `ParseSchedule`, `Time`, `Timezone`, `Equal`, `LocalDate`, `IsDue`, `Reminder`, `Active`, `ErrInvalidTime`, `ErrInvalidTimezone`. Package doc. |
 | `app/domain/user/user.go` | `User`. Package doc. No logic, so no test file. |
 
@@ -44,7 +45,7 @@ Reference behaviour, in the Python bot at `..\cube-crafter`:
 - **Allowed:** `cubecrafter/app/domain` and everything under it, and stdlib paths, meaning paths with no dot in their first element.
 - **Refused:** anything else under the module, the bare module path, every third-party path, and `"C"` (cgo).
 - **Checked first:** the module path `cubecrafter`. It has no dot, so the stdlib rule alone would let `cubecrafter/app/adapter/postgres` through.
-- **No vacuous pass:** the test also fails if it checked no files in one of `challenge`, `civil`, `puzzle`, `reminder`, `solve` or `user`.
+- **No vacuous pass:** the test also fails if it checked no files in one of `challenge`, `civil`, `level`, `puzzle`, `reminder`, `solve` or `user`.
 
 A new domain package needs no change: the walk finds it. Test files aren't checked, but they are expected to stay stdlib-only too.
 
@@ -157,6 +158,19 @@ Example: history 10, 9, 11, 12, 13 (in either order). The single is 9. The only 
 - **`Daily{Date, Puzzle, Scramble, Image}`** is one day's challenge. The Build Plan called it `DailyChallenge`; that would read `challenge.DailyChallenge`.
 - **`Entry{UserID, Date, Attempt}`**: one per user per UTC day. The unique key `daily_solves (user_id, solve_date)` enforces it. `ErrAlreadyEntered` is what the use case returns, and what the adapter maps a unique violation to. **`Entry.Attempt.ID` stays 0.** `daily_solves` has no `time_id`, and its `solve_id` is another table's id. Put there, it would let `/adjust_time` or `/delete_time` act on an unrelated solve. **An entry never changes after it's recorded.** `/adjust_time` and `/delete_time` edit only `solve_times`, so the leaderboard shows the daily attempt as it was confirmed. Build Plan 14.12, decided 2026-12-08: keep it.
 - **`Rank(standings)`** sorts a leaderboard. Finished attempts come first, by `Effective` time, so a +2 counts. DNFs follow, by their stopped time. Ties keep their order. This is the order of the old `ORDER BY` (status class, then `SolveTime`), whose `SolveTime` already included the +2. The ranking lives here rather than in SQL, so it is tested, and the `Leaderboard` query can return rows in any order.
+- **`Standing.Level`** is the user's 3x3 level now, not on the day of the entry. `Rank` ignores it.
+
+## `level`
+
+What cubers call "being sub-20": averaging under 20 seconds. Added on 2026-12-28; the Python bot never had it.
+
+- **The best Ao12 decides** (the owner's choice), the one stored in `user_stats`. One lucky single can't earn a level, and 12 solves are enough to get one. Nothing new is stored: a level is always worked out from that best, so it can't drift from it, and it only drops when a deleted or adjusted solve takes the best away.
+- **`Puzzle`** is `puzzle.Cube3`, the only puzzle with levels. `3x3OH` and `3x3BLD` are puzzles of their own and have none.
+- **`Level`** is the barrier in whole seconds; the zero `Level` is no level yet. It is a plain `int`, so a `challenge.Standing` stays comparable with `==`.
+- **The barriers:** 60, 45, 30, 25, 20, 15, 12, 10, 9, 8, 7, 6, 5. To change them, edit the `barriers` array, slowest first; nothing else lists them.
+- **`Of(ao12)`** is the fastest barrier `ao12` is **under**: exactly 20.00 is sub-25, 19.99 is sub-20. Nil, or 60 seconds and over, is no level.
+- **`Next()`** is the level to aim for: 60 from no level, and `ok == false` from 5.
+- **`Gap(ao12)`** is how much faster the Ao12 has to be to reach a level, counted to the last centisecond under the barrier. From 21.32 to sub-20 it is 1.33, not 1.32, so on the barrier itself it is 0.01 and never 0.
 
 ## `reminder`
 
@@ -228,6 +242,7 @@ No database, no network, no `TEST_DATABASE_URL`.
 | `solve/mock_test.go` | Helpers only: `secs` (seconds to whole centiseconds without float error), `done`, `plus2At`, `dnf`, `times`, `show`. |
 | `civil/civil_test.go` | `DateOf` in UTC and in New York; `String` padding; `Compare`/`Before` by year, then month, then day; zero before every date; `IsZero`. |
 | `challenge/challenge_test.go` | `DateFor` on both sides of UTC midnight, west and east of UTC; `Puzzle` is 3x3; `Rank`: effective time with a +2, DNFs last by stopped time, stable ties, a nil slice. |
+| `level/level_test.go` | `Of` on both sides of a barrier, over a minute, faster than every barrier, no Ao12; `Next` from no level and from the last; `Gap`, checked by taking it off the Ao12: that reaches the level, a centisecond less doesn't. |
 | `reminder/reminder_test.go` | `ParseSchedule`: boundaries, spaces, every bad time shape, unknown, empty, `Local` and path-like zones, the time checked first. `IsDue`: before, at and after the time; a late check; sent today; sent after today; 23:59 west of UTC; a new local day east of UTC; a DST skip; the zero schedule. `TestIsDueFallBack` walks through the repeated hour on 2026-11-01. `LocalDate`; the zero schedule's empty `Time`. `TestEqual`: schedules loaded twice, a different minute or zone, zero against zero, zero against midnight UTC. |
 
 Test files that load zones import `time/tzdata`.

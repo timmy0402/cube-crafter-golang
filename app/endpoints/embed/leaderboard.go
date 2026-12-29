@@ -22,16 +22,24 @@ const (
 // maxFieldValue is the most characters an embed field's value may have.
 const maxFieldValue = 1024
 
-// Leaderboard is the /leaderboard embed: each member's name and time, in the
-// order given. Rows stop before either field would pass Discord's 1,024
-// characters, and the description then says how many were left out.
+// levelsFooter explains the levels next to the names on a leaderboard.
+const levelsFooter = "Levels come from each member's best 3x3 Ao12."
+
+// Leaderboard is the /leaderboard embed: each member's name, with their level
+// if they have one, and time, in the order given. Rows stop before either
+// field would pass Discord's 1,024 characters, and the description then says
+// how many were left out.
 func Leaderboard(guildName string, standings []challenge.Standing) discord.EmbedRequest {
 	var (
 		names, times     []string
 		nameLen, timeLen int
+		footer           *discord.EmbedFooterRequest
 	)
 	for _, s := range standings {
 		name, result := s.Username, attemptTime(s.Attempt)
+		if s.Level != 0 {
+			name += " · " + levelName(s.Level)
+		}
 		sep := 0 // the newline before every line but the first
 		if len(names) > 0 {
 			sep = 1
@@ -42,6 +50,9 @@ func Leaderboard(guildName string, standings []challenge.Standing) discord.Embed
 		}
 		names, times = append(names, name), append(times, result)
 		nameLen, timeLen = n, t
+		if s.Level != 0 {
+			footer = &discord.EmbedFooterRequest{Text: levelsFooter}
+		}
 	}
 
 	description := "Today's solve time leaderboard of the server"
@@ -56,5 +67,6 @@ func Leaderboard(guildName string, standings []challenge.Standing) discord.Embed
 			{Name: "Name", Value: strings.Join(names, "\n"), Inline: true},
 			{Name: "Time", Value: strings.Join(times, "\n"), Inline: true},
 		},
+		Footer: footer,
 	}
 }

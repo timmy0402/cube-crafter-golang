@@ -47,12 +47,12 @@ func TestPuzzle(t *testing.T) {
 func TestRank(t *testing.T) {
 	cs := func(n int) time.Duration { return time.Duration(n) * solve.Centisecond }
 	standings := []Standing{
-		{"dee", solve.Attempt{Raw: cs(900), Penalty: solve.PenaltyDNF}},
-		{"bob", solve.Attempt{Raw: cs(1200)}},
-		{"cat", solve.Attempt{Raw: cs(950), Penalty: solve.PenaltyPlus2}}, // counts as 11.50
-		{"amy", solve.Attempt{Raw: cs(1100)}},
-		{"eve", solve.Attempt{Raw: cs(800), Penalty: solve.PenaltyDNF}},
-		{"fay", solve.Attempt{Raw: cs(1200)}}, // ties with bob, stays after him
+		{Username: "dee", Attempt: solve.Attempt{Raw: cs(900), Penalty: solve.PenaltyDNF}},
+		{Username: "bob", Attempt: solve.Attempt{Raw: cs(1200)}},
+		{Username: "cat", Attempt: solve.Attempt{Raw: cs(950), Penalty: solve.PenaltyPlus2}}, // counts as 11.50
+		{Username: "amy", Attempt: solve.Attempt{Raw: cs(1100)}},
+		{Username: "eve", Attempt: solve.Attempt{Raw: cs(800), Penalty: solve.PenaltyDNF}},
+		{Username: "fay", Attempt: solve.Attempt{Raw: cs(1200)}}, // ties with bob, stays after him
 	}
 	Rank(standings)
 

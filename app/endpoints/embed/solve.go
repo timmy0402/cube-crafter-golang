@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"cubecrafter/app/adapter/discord"
+	"cubecrafter/app/domain/level"
 	"cubecrafter/app/domain/puzzle"
 	"cubecrafter/app/domain/solve"
 )
@@ -112,9 +113,9 @@ func SolveTimes(username string, p puzzle.Puzzle, attempts []solve.Attempt, ao5,
 }
 
 // PersonalBests is the /personal_bests embed. A best that isn't set shows
-// "N/A".
+// "N/A". For level.Puzzle it also shows the user's level and the next one.
 func PersonalBests(username string, p puzzle.Puzzle, b solve.PersonalBests) discord.EmbedRequest {
-	return discord.EmbedRequest{
+	e := discord.EmbedRequest{
 		Title: fmt.Sprintf("%s's Personal Bests for %s", username, p.Key()),
 		Color: ColorGold,
 		Fields: []discord.EmbedFieldRequest{
@@ -123,4 +124,8 @@ func PersonalBests(username string, p puzzle.Puzzle, b solve.PersonalBests) disc
 			{Name: "Best Ao12", Value: orNA(b.Ao12, Seconds)},
 		},
 	}
+	if p == level.Puzzle {
+		e.Fields = append(e.Fields, discord.EmbedFieldRequest{Name: "Level", Value: levelProgress(b.Ao12)})
+	}
+	return e
 }

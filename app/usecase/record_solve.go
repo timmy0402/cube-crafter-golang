@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"cubecrafter/app/domain/civil"
+	"cubecrafter/app/domain/level"
 	"cubecrafter/app/domain/puzzle"
 	"cubecrafter/app/domain/solve"
 )
@@ -43,6 +44,9 @@ type NewBests struct {
 type RecordSolveResult struct {
 	TimeID int64 // the saved solve's ID, as /time shows it
 	New    NewBests
+	// NewLevel is the level the solve's new best Ao12 reached. No level when it
+	// reached none, or for a puzzle without levels.
+	NewLevel level.Level
 	// Ao5 and Ao12 are the averages of the latest 5 and 12 solves of the
 	// puzzle, this one included. Each is nil when there are fewer solves.
 	Ao5, Ao12 *solve.Mean
@@ -84,6 +88,9 @@ func (uc *RecordSolve) Execute(ctx context.Context, in RecordSolveInput) (Record
 			Ao12:   average(history, 12),
 		}
 		res.New = newBests(before, in.Attempt, res.Ao5, res.Ao12)
+		if in.Puzzle == level.Puzzle && res.New.Ao12 {
+			res.NewLevel = newLevel(before.Ao12, res.Ao12.Duration)
+		}
 		return nil
 	})
 	if err != nil {
@@ -107,6 +114,16 @@ func newBests(before solve.PersonalBests, a solve.Attempt, ao5, ao12 *solve.Mean
 	nb.Ao5 = ao5 != nil && !ao5.DNF && faster(ao5.Duration, before.Ao5)
 	nb.Ao12 = ao12 != nil && !ao12.DNF && faster(ao12.Duration, before.Ao12)
 	return nb
+}
+
+// newLevel returns the level of ao12, a new best Ao12, or no level when the
+// best before it, which nil means wasn't set, already had that level.
+func newLevel(before *time.Duration, ao12 time.Duration) level.Level {
+	l := level.Of(&ao12)
+	if l == level.Of(before) {
+		return 0
+	}
+	return l
 }
 
 // faster reports whether t beats best, which nil means isn't set.

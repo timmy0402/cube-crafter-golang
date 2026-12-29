@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"cubecrafter/app/domain/civil"
+	"cubecrafter/app/domain/level"
 	"cubecrafter/app/domain/puzzle"
 	"cubecrafter/app/domain/solve"
 )
@@ -46,6 +47,7 @@ type Entry struct {
 type Standing struct {
 	Username string
 	Attempt  solve.Attempt
+	Level    level.Level // the user's level now, whatever the day of the entry
 }
 
 // Rank sorts standings into leaderboard order: finished attempts first, fastest
