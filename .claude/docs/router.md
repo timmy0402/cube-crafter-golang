@@ -480,13 +480,13 @@ Requires `config.yaml` with the **test bot's** `token` and `application_id`, and
 
 10. **The jobs and the welcome** (phase 6): see `jobs.md`, "Live check".
 
-11. **`/train`**: for each set, a random case and a chosen one; Show algorithm from the owner and from a second account (private both times); Next from the owner, and refused from the second account; both buttons after a restart. **Not run yet.**
+11. **`/train`**: for each set, a random case and a chosen one; Show algorithm from the owner and from a second account (private both times); Next from the owner, and refused from the second account; both buttons after a restart. **Run on 2026-12-26** on the test bot, and the owner reported that all of it worked, except the buttons after a restart, which weren't tried: only the tests cover them. Tried again in production on 2026-12-27.
 
 The member list's paging past 1,000 members and the DM refusal can't be seen on a small test server: their unit tests are the evidence.
 
 DMs can't be checked live with `dev_guild_id`, because guild commands don't appear there. `discord/interaction_test.go` covers a DM interaction (`user` instead of `member.user`, guild 0). A live DM check would need global registration on the test app, and then the test server shows every command twice until the global set is overwritten with an empty list.
 
-**`/check`** hasn't been checked live. In the test server, all answers private: a right and a wrong solution, a typo in either text, a curly apostrophe, a megaminx scramble pasted with its line breaks, a Square-1 solution written `(1, 0)/(3, 0)`, and on an iPhone a megaminx `R--` typed by hand.
+**`/check`** was tried by the owner on the test bot on 2026-12-26, where every case passed, and in production on 2026-12-27. Not confirmed: whether an iPhone turns `--` into a long dash. The cases, all answers private: a right and a wrong solution, a typo in either text, a curly apostrophe, a megaminx scramble pasted with its line breaks, a Square-1 solution written `(1, 0)/(3, 0)`, and on an iPhone a megaminx `R--` typed by hand.
 
 ## Build order
 
