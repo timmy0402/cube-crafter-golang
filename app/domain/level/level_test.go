@@ -1,6 +1,7 @@
 package level
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -53,6 +54,44 @@ func TestNext(t *testing.T) {
 	for _, tt := range tests {
 		if got, ok := tt.l.Next(); got != tt.want || ok != tt.ok {
 			t.Errorf("Level(%d).Next() = %d, %v; want %d, %v", tt.l, got, ok, tt.want, tt.ok)
+		}
+	}
+}
+
+// All is every level Next goes through, and a caller can't change it.
+func TestAll(t *testing.T) {
+	var want []Level
+	for l, ok := Level(0).Next(); ok; l, ok = l.Next() {
+		want = append(want, l)
+	}
+	got := All()
+	if !slices.Equal(got, want) {
+		t.Fatalf("All = %v, want %v", got, want)
+	}
+	got[0] = 1
+	if again := All(); !slices.Equal(again, want) {
+		t.Errorf("All after a caller changed its slice = %v, want %v", again, want)
+	}
+}
+
+func TestBestOf(t *testing.T) {
+	tests := []struct {
+		name   string
+		l      Level
+		levels []Level
+		want   Level
+	}{
+		{"its own level", 20, All(), 20},
+		{"its own level is missing: the next slower one", 7, []Level{60, 30, 8, 6, 5}, 8},
+		{"two missing", 6, []Level{60, 30, 8, 5}, 8},
+		{"in any order", 7, []Level{5, 8, 60, 30}, 8},
+		{"only faster ones left", 45, []Level{30, 20}, 0},
+		{"none left", 20, nil, 0},
+		{"no level yet", 0, All(), 0},
+	}
+	for _, tt := range tests {
+		if got := tt.l.BestOf(slices.Values(tt.levels)); got != tt.want {
+			t.Errorf("%s: Level(%d).BestOf(%v) = %d, want %d", tt.name, tt.l, tt.levels, got, tt.want)
 		}
 	}
 }

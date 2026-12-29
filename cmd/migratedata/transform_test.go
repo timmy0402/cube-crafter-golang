@@ -132,7 +132,7 @@ func TestRowsMatchColumns(t *testing.T) {
 
 func TestLatestMigration(t *testing.T) {
 	got, err := latestMigration()
-	if err != nil || got != 8 {
-		t.Fatalf("latestMigration() = %d, %v; want 8", got, err)
+	if err != nil || got != 10 {
+		t.Fatalf("latestMigration() = %d, %v; want 10", got, err)
 	}
 }

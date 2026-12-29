@@ -41,7 +41,7 @@ func TestAdjustTime(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.operation, func(t *testing.T) {
 			uc := &fakeAdjustSolve{res: usecase.AdjustSolveResult{Before: before, After: tt.after}}
-			msg := run(t, adjustTime(uc), commandIn("adjust_time", intOpt("timeid", 42), strOpt("operation", tt.operation)))
+			msg := run(t, adjustTime(uc, nil), commandIn("adjust_time", intOpt("timeid", 42), strOpt("operation", tt.operation)))
 
 			wantText(t, msg, tt.want, false)
 			want := usecase.AdjustSolveInput{DiscordID: testUserID, Username: testUsername, TimeID: 42, Op: tt.wantOp}
@@ -65,7 +65,7 @@ func TestAdjustTimeRefused(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.err.Error(), func(t *testing.T) {
 			uc := &fakeAdjustSolve{err: tt.err}
-			msg := run(t, adjustTime(uc), commandIn("adjust_time", intOpt("timeid", 42), strOpt("operation", "plus2")))
+			msg := run(t, adjustTime(uc, nil), commandIn("adjust_time", intOpt("timeid", 42), strOpt("operation", "plus2")))
 			wantText(t, msg, tt.want, true)
 		})
 	}
@@ -76,12 +76,12 @@ func TestAdjustTimeRefused(t *testing.T) {
 }
 
 func TestAdjustTimeErrors(t *testing.T) {
-	c := adjustTime(&fakeAdjustSolve{err: errors.New("db down")})
+	c := adjustTime(&fakeAdjustSolve{err: errors.New("db down")}, nil)
 	if _, err := c.Handler(t.Context(), commandIn("adjust_time", intOpt("timeid", 42), strOpt("operation", "dnf"))); err == nil {
 		t.Error("use case error: handler returned nil, want the error")
 	}
 	uc := &fakeAdjustSolve{}
-	if _, err := adjustTime(uc).Handler(t.Context(), commandIn("adjust_time", intOpt("timeid", 42), strOpt("operation", "undo"))); err == nil || uc.calls != 0 {
+	if _, err := adjustTime(uc, nil).Handler(t.Context(), commandIn("adjust_time", intOpt("timeid", 42), strOpt("operation", "undo"))); err == nil || uc.calls != 0 {
 		t.Errorf("unknown operation: err %v, %d calls; want an error and no call", err, uc.calls)
 	}
 }

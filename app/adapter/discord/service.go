@@ -47,6 +47,12 @@ const (
 	routeGuildCommands       = "PUT /applications/{app}/guilds/{guild}/commands"
 	routeGuildMembers        = "GET /guilds/{guild}/members"
 	routeGuild               = "GET /guilds/{guild}"
+	routeGuildMember         = "GET /guilds/{guild}/members/{user}"
+	routeAddMemberRole       = "PUT /guilds/{guild}/members/{user}/roles/{role}"
+	routeRemoveMemberRole    = "DELETE /guilds/{guild}/members/{user}/roles/{role}"
+	routeGuildRoles          = "GET /guilds/{guild}/roles"
+	routeCreateRole          = "POST /guilds/{guild}/roles"
+	routeDeleteRole          = "DELETE /guilds/{guild}/roles/{role}"
 	routeCreateDM            = "POST /users/@me/channels"
 	routeCreateMessage       = "POST /channels/{channel}/messages"
 )
@@ -221,6 +227,102 @@ func (s *Service) GuildName(ctx context.Context, guildID int64) (string, error) 
 	return g.Name, nil
 }
 
+// MemberRoles returns the IDs of a member's roles, @everyone left out. Unlike
+// the member list, GET /guilds/{guild}/members/{user} needs no intent.
+func (s *Service) MemberRoles(ctx context.Context, guildID, userID int64) ([]int64, error) {
+	resp, err := s.client.GetGuildMember(ctx, guildID, userID)
+	if err != nil {
+		return nil, requestError(routeGuildMember, err)
+	}
+	defer resp.Body.Close()
+	if err := checkStatus(resp, routeGuildMember); err != nil {
+		return nil, err
+	}
+	var m struct {
+		Roles []string `json:"roles"`
+	}
+	if err := json.UnmarshalRead(resp.Body, &m, decodeOpts); err != nil {
+		return nil, fmt.Errorf("discord: decode %s: %w", routeGuildMember, err)
+	}
+	ids, err := roleIDs(m.Roles)
+	if err != nil {
+		return nil, fmt.Errorf("discord: decode %s: %w", routeGuildMember, err)
+	}
+	return ids, nil
+}
+
+// AddMemberRole gives a member a role.
+func (s *Service) AddMemberRole(ctx context.Context, guildID, userID, roleID int64) error {
+	resp, err := s.client.AddGuildMemberRole(ctx, guildID, userID, roleID)
+	if err != nil {
+		return requestError(routeAddMemberRole, err)
+	}
+	defer resp.Body.Close()
+	return checkStatus(resp, routeAddMemberRole)
+}
+
+// RemoveMemberRole takes a role from a member.
+func (s *Service) RemoveMemberRole(ctx context.Context, guildID, userID, roleID int64) error {
+	resp, err := s.client.RemoveGuildMemberRole(ctx, guildID, userID, roleID)
+	if err != nil {
+		return requestError(routeRemoveMemberRole, err)
+	}
+	defer resp.Body.Close()
+	return checkStatus(resp, routeRemoveMemberRole)
+}
+
+// GuildRoles returns a guild's roles, @everyone included, in no order.
+func (s *Service) GuildRoles(ctx context.Context, guildID int64) ([]Role, error) {
+	resp, err := s.client.ListGuildRoles(ctx, guildID)
+	if err != nil {
+		return nil, requestError(routeGuildRoles, err)
+	}
+	defer resp.Body.Close()
+	if err := checkStatus(resp, routeGuildRoles); err != nil {
+		return nil, err
+	}
+	var found []roleResponse
+	if err := json.UnmarshalRead(resp.Body, &found, decodeOpts); err != nil {
+		return nil, fmt.Errorf("discord: decode %s: %w", routeGuildRoles, err)
+	}
+	roles := make([]Role, len(found))
+	for i, r := range found {
+		roles[i] = Role(r)
+	}
+	return roles, nil
+}
+
+// CreateRole creates a role with this name in a guild and returns its ID. The
+// role has no color and no permissions of its own.
+func (s *Service) CreateRole(ctx context.Context, guildID int64, name string) (int64, error) {
+	resp, err := s.client.CreateGuildRole(ctx, guildID, createRoleRequest{Name: name})
+	if err != nil {
+		return 0, requestError(routeCreateRole, err)
+	}
+	defer resp.Body.Close()
+	if err := checkStatus(resp, routeCreateRole); err != nil {
+		return 0, err
+	}
+	var r roleResponse
+	if err := json.UnmarshalRead(resp.Body, &r, decodeOpts); err != nil {
+		return 0, fmt.Errorf("discord: decode %s: %w", routeCreateRole, err)
+	}
+	if r.ID == 0 {
+		return 0, fmt.Errorf("discord: %s: no role ID in the response", routeCreateRole)
+	}
+	return r.ID, nil
+}
+
+// DeleteRole deletes a role from a guild, and so from every member.
+func (s *Service) DeleteRole(ctx context.Context, guildID, roleID int64) error {
+	resp, err := s.client.DeleteGuildRole(ctx, guildID, roleID)
+	if err != nil {
+		return requestError(routeDeleteRole, err)
+	}
+	defer resp.Body.Close()
+	return checkStatus(resp, routeDeleteRole)
+}
+
 // SendDM sends m to a user as a direct message: it opens the DM channel (or
 // gets the one already open), then posts m in it. Its error wraps
 // usecase.ErrRecipientUnreachable when Discord says the user can't be
@@ -271,12 +373,24 @@ const (
 	codeNoMutualGuilds    = 50278 // "… due to having no mutual guilds"
 )
 
+// Discord's JSON error codes for calls about roles.
+const (
+	codeUnknownGuild       = 10004 // "Unknown guild"
+	codeUnknownMember      = 10007 // "Unknown member"
+	codeUnknownRole        = 10011 // "Unknown role"
+	codeTooManyRoles       = 30005 // "Maximum number of guild roles reached (250)"
+	codeMissingAccess      = 50001 // "Missing access"
+	codeMissingPermissions = 50013 // "You lack permissions to perform that action"
+)
+
 // APIError is a response from Discord with a status outside 2xx.
 // errors.Is matches it with usecase.ErrRateLimited for a 429, which
 // Client.Do gives back once its retries are spent or the wait wouldn't fit
 // before the deadline: the request wasn't carried out. It matches
 // usecase.ErrRecipientUnreachable when Discord says the user can't be sent a
-// direct message.
+// direct message, and usecase.ErrMissingPermission for any other 403. It
+// matches usecase.ErrUnknownGuild, ErrUnknownMember, ErrUnknownRole or
+// ErrTooManyRoles when Discord gives that as the reason.
 type APIError struct {
 	Route  string // the call, with placeholders: "POST /channels/{channel}/messages"
 	Status int    // the HTTP status code
@@ -292,6 +406,16 @@ func (e *APIError) Unwrap() error {
 		return usecase.ErrRateLimited
 	case e.Code == codeCannotMessageUser || e.Code == codeNoMutualGuilds:
 		return usecase.ErrRecipientUnreachable
+	case e.Status == http.StatusForbidden || e.Code == codeMissingPermissions || e.Code == codeMissingAccess:
+		return usecase.ErrMissingPermission
+	case e.Code == codeUnknownGuild:
+		return usecase.ErrUnknownGuild
+	case e.Code == codeUnknownMember:
+		return usecase.ErrUnknownMember
+	case e.Code == codeUnknownRole:
+		return usecase.ErrUnknownRole
+	case e.Code == codeTooManyRoles:
+		return usecase.ErrTooManyRoles
 	}
 	return nil
 }

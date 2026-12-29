@@ -11,11 +11,11 @@ import (
 )
 
 func TestPersonalBestsNothingToShow(t *testing.T) {
-	msg := run(t, personalBests(&fakePersonalBests{}), commandIn("personal_bests"))
+	msg := run(t, personalBests(&fakePersonalBests{}, nil), commandIn("personal_bests"))
 	wantText(t, msg, embed.NoSolvesYet, true)
 
 	uc := &fakePersonalBests{res: usecase.PersonalBestsResult{Registered: true}}
-	msg = run(t, personalBests(uc), commandIn("personal_bests", strOpt("puzzle", "4x4")))
+	msg = run(t, personalBests(uc, nil), commandIn("personal_bests", strOpt("puzzle", "4x4")))
 	wantText(t, msg, "No personal bests found for **4x4**.", true)
 	if uc.gotPuzzle != puzzle.Cube4 {
 		t.Errorf("use case got %v, want 4x4", uc.gotPuzzle)
@@ -27,7 +27,7 @@ func TestPersonalBestsEmbed(t *testing.T) {
 		Registered: true,
 		Bests:      solve.PersonalBests{Single: new(cs(950)), Ao12: new(cs(1234))},
 	}}
-	e := wantEmbed(t, run(t, personalBests(uc), commandIn("personal_bests")))
+	e := wantEmbed(t, run(t, personalBests(uc, nil), commandIn("personal_bests")))
 
 	if e.Title != "cuber's Personal Bests for 3x3" || e.Color != embed.ColorGold {
 		t.Errorf("embed = %q color %#x, want \"cuber's Personal Bests for 3x3\" in gold", e.Title, e.Color)
@@ -58,7 +58,7 @@ func TestPersonalBestsLevel(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			uc := &fakePersonalBests{res: usecase.PersonalBestsResult{Registered: true, Bests: solve.PersonalBests{Single: new(cs(450)), Ao12: tt.ao12}}}
-			e := wantEmbed(t, run(t, personalBests(uc), commandIn("personal_bests")))
+			e := wantEmbed(t, run(t, personalBests(uc, nil), commandIn("personal_bests")))
 			if f := e.Fields[len(e.Fields)-1]; f.Name != "Level" || f.Value != tt.want {
 				t.Errorf("last field = %+v, want Level: %s", f, tt.want)
 			}
@@ -69,7 +69,7 @@ func TestPersonalBestsLevel(t *testing.T) {
 // Only the 3x3 has levels.
 func TestPersonalBestsOtherPuzzle(t *testing.T) {
 	uc := &fakePersonalBests{res: usecase.PersonalBestsResult{Registered: true, Bests: solve.PersonalBests{Ao12: new(cs(5000))}}}
-	e := wantEmbed(t, run(t, personalBests(uc), commandIn("personal_bests", strOpt("puzzle", "4x4"))))
+	e := wantEmbed(t, run(t, personalBests(uc, nil), commandIn("personal_bests", strOpt("puzzle", "4x4"))))
 	if len(e.Fields) != 3 {
 		t.Errorf("fields = %+v, want the three bests and no level", e.Fields)
 	}

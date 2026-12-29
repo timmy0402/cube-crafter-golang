@@ -36,9 +36,12 @@ type Interaction struct {
 	GuildID       int64  // 0 when the command was used in a DM
 	ChannelID     int64
 	User          User // the member's user in a guild, the user in a DM
-	Locale        string
-	Data          CommandData   // set for InteractionApplicationCommand
-	Component     ComponentData // set for InteractionComponent and InteractionModalSubmit
+	// MemberRoles are the IDs of the user's roles in the guild, @everyone left
+	// out. Empty in a DM.
+	MemberRoles []int64
+	Locale      string
+	Data        CommandData   // set for InteractionApplicationCommand
+	Component   ComponentData // set for InteractionComponent and InteractionModalSubmit
 }
 
 // ComponentData is the component a user clicked or chose from, or the modal
@@ -123,7 +126,8 @@ type interactionCreateResponse struct {
 }
 
 type memberResponse struct {
-	User userResponse `json:"user"`
+	User  userResponse `json:"user"`
+	Roles []string     `json:"roles"` // role IDs, as snowflake strings
 }
 
 type userResponse struct {
@@ -181,9 +185,16 @@ func DecodeInteraction(data jsontext.Value) (Interaction, error) {
 		return Interaction{}, errors.New("discord: decode interaction: no id or token")
 	}
 
-	var u userResponse
+	var (
+		u     userResponse
+		roles []int64
+	)
 	switch {
 	case r.Member != nil:
+		var err error
+		if roles, err = roleIDs(r.Member.Roles); err != nil {
+			return Interaction{}, fmt.Errorf("discord: decode interaction: %w", err)
+		}
 		u = r.Member.User
 	case r.User != nil:
 		u = *r.User
@@ -196,6 +207,7 @@ func DecodeInteraction(data jsontext.Value) (Interaction, error) {
 		GuildID:       r.GuildID,
 		ChannelID:     r.ChannelID,
 		User:          User(u),
+		MemberRoles:   roles,
 		Locale:        r.Locale,
 	}
 	if len(r.Data) == 0 {

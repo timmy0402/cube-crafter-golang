@@ -26,6 +26,7 @@ type GuildCreate struct {
 type Role struct {
 	ID          int64
 	Permissions Permissions
+	Position    int // its place in the hierarchy; the highest role has the most
 }
 
 // Channel is one of a guild's channels.
@@ -65,6 +66,14 @@ type guildCreateResponse struct {
 type roleResponse struct {
 	ID          int64       `json:"id,string"`
 	Permissions Permissions `json:"permissions,string"`
+	Position    int         `json:"position"`
+}
+
+// createRoleRequest is the body of POST /guilds/{guild}/roles. Permissions is
+// always sent: without it, Discord gives the role those of @everyone.
+type createRoleRequest struct {
+	Name        string      `json:"name"` // at most 100 characters
+	Permissions Permissions `json:"permissions,string"`
 }
 
 type guildCreateMemberResponse struct {
@@ -97,15 +106,24 @@ func DecodeGuildCreate(data jsontext.Value) (GuildCreate, error) {
 		if m.User == nil {
 			continue
 		}
-		member := Member{UserID: m.User.ID}
-		for _, s := range m.Roles {
-			id, err := strconv.ParseInt(s, 10, 64)
-			if err != nil {
-				return GuildCreate{}, fmt.Errorf("discord: decode guild: member %d: role %q is not an ID", m.User.ID, s)
-			}
-			member.Roles = append(member.Roles, id)
+		roles, err := roleIDs(m.Roles)
+		if err != nil {
+			return GuildCreate{}, fmt.Errorf("discord: decode guild: member %d: %w", m.User.ID, err)
 		}
-		g.Members = append(g.Members, member)
+		g.Members = append(g.Members, Member{UserID: m.User.ID, Roles: roles})
 	}
 	return g, nil
+}
+
+// roleIDs parses a member's role IDs, which Discord sends as strings.
+func roleIDs(snowflakes []string) ([]int64, error) {
+	var ids []int64
+	for _, s := range snowflakes {
+		id, err := strconv.ParseInt(s, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("role %q is not an ID", s)
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }

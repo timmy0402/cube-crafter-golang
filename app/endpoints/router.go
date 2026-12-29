@@ -51,6 +51,7 @@ type Responder interface {
 type (
 	deferKey      struct{} // its *deferral
 	followupsKey  struct{} // its *followups
+	afterKey      struct{} // its *afterReply
 	pathValuesKey struct{} // the map of PathValue
 )
 
@@ -140,6 +141,39 @@ func (f *followups) take() []discord.MessageRequest {
 func FollowUp(ctx context.Context, m discord.MessageRequest) {
 	if f, ok := ctx.Value(followupsKey{}).(*followups); ok {
 		f.add(m)
+	}
+}
+
+// afterReply holds what a handler asked to run after its reply.
+type afterReply struct {
+	mu  sync.Mutex
+	fns []func(context.Context)
+}
+
+// AfterReply asks the router to run fn once the handler's reply has gone out,
+// for work the reply doesn't depend on, and mustn't wait for, such as changing
+// the user's roles after a solve. fn runs even if sending the reply failed, but
+// not if the handler returned an error. Its context ends with the
+// interaction's token, not at shutdown, which waits for fn: fn has to end soon
+// by itself then. Outside a handler the router runs, AfterReply does nothing.
+func AfterReply(ctx context.Context, fn func(ctx context.Context)) {
+	a, ok := ctx.Value(afterKey{}).(*afterReply)
+	if !ok {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.fns = append(a.fns, fn)
+}
+
+// run runs everything that was asked for, in order.
+func (a *afterReply) run(ctx context.Context) {
+	a.mu.Lock()
+	fns := a.fns
+	a.fns = nil
+	a.mu.Unlock()
+	for _, fn := range fns {
+		fn(ctx)
 	}
 }
 
@@ -317,7 +351,7 @@ func (r *Router) handle(ctx context.Context, in *discord.Interaction) {
 		}
 		return r.responder.RespondInteraction(ctx, in.ID, in.Token, cb)
 	}}
-	follow := &followups{}
+	follow, after := &followups{}, &afterReply{}
 	var (
 		reply     *discord.InteractionCallbackRequest
 		failed    bool // reply is the router's own error reply
@@ -329,6 +363,7 @@ func (r *Router) handle(ctx context.Context, in *discord.Interaction) {
 	} else {
 		hctx := context.WithValue(ctx, deferKey{}, d)
 		hctx = context.WithValue(hctx, followupsKey{}, follow)
+		hctx = context.WithValue(hctx, afterKey{}, after)
 		hctx = context.WithValue(hctx, pathValuesKey{}, rt.values)
 		var err error
 		reply, err = r.run(hctx, rt.h, in)
@@ -374,16 +409,19 @@ func (r *Router) handle(ctx context.Context, in *discord.Interaction) {
 	}
 	if err != nil {
 		log.Error("endpoints: answer interaction", "err", err, "deferred", deferred)
-		return
-	}
-	if handlerOK {
-		for _, m := range follow.take() {
-			if err := r.responder.SendFollowup(ctx, in.ApplicationID, in.Token, m); err != nil {
-				log.Error("endpoints: send follow-up", "err", err)
+	} else {
+		if handlerOK {
+			for _, m := range follow.take() {
+				if err := r.responder.SendFollowup(ctx, in.ApplicationID, in.Token, m); err != nil {
+					log.Error("endpoints: send follow-up", "err", err)
+				}
 			}
 		}
+		log.Info("endpoints: interaction handled", "took", time.Since(start), "deferred", deferred)
 	}
-	log.Info("endpoints: interaction handled", "took", time.Since(start), "deferred", deferred)
+	if handlerOK {
+		after.run(ctx)
+	}
 }
 
 // isReply reports whether a handler's reply is something the router can send:

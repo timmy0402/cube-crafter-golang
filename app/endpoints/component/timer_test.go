@@ -18,6 +18,7 @@ import (
 	"cubecrafter/app/domain/puzzle"
 	"cubecrafter/app/domain/solve"
 	"cubecrafter/app/endpoints/embed"
+	"cubecrafter/app/endpoints/levelrole"
 	"cubecrafter/app/endpoints/session"
 	"cubecrafter/app/usecase"
 )
@@ -212,6 +213,45 @@ func TestTimerConfirmNewBests(t *testing.T) {
 			t.Errorf("fields = %s, want %s", got, want)
 		}
 	})
+}
+
+// A saved 3x3 solve has the level roles checked, after its reply, with the
+// roles the click came with. Another puzzle's doesn't, nor one not saved.
+func TestTimerConfirmChecksLevelRoles(t *testing.T) {
+	tests := []struct {
+		name   string
+		puzzle puzzle.Puzzle
+		err    error // RecordSolve's
+		want   []usecase.SyncLevelRolesInput
+	}{
+		{"3x3", puzzle.Cube3, nil, []usecase.SyncLevelRolesInput{{DiscordID: ownerID, GuildID: 300, RoleIDs: []int64{7, 120}}}},
+		{"another puzzle", puzzle.Cube4, nil, nil},
+		{"not saved", puzzle.Cube3, errors.New("database down"), nil},
+		{"daily already entered", puzzle.Cube3, challenge.ErrAlreadyEntered, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			timers := session.NewStore(session.IdleTimeout, nil)
+			roles := &fakeSyncLevelRoles{}
+			h := newHarness(t, Deps{
+				Timers: timers, RecordSolve: &fakeRecordSolve{err: tt.err},
+				LevelRoles: levelrole.NewCheck(roles, slog.New(slog.DiscardHandler)),
+			})
+			var before []string
+			roles.onRun = func() { before = h.rr.since([3]int{}).calls }
+			tm := timers.New(session.Timer{OwnerID: ownerID, Username: ownerName, Puzzle: tt.puzzle, AppID: appID, Token: "cmd"})
+			h.click(timerCustomID(tm.ID, timerStart), ownerID, "t1")
+			h.click(timerCustomID(tm.ID, timerStop), ownerID, "t2")
+			h.click(timerCustomID(tm.ID, timerConfirm), ownerID, "t3")
+
+			if !reflect.DeepEqual(roles.got, tt.want) {
+				t.Errorf("checks = %+v, want %+v", roles.got, tt.want)
+			}
+			if len(tt.want) > 0 && (len(before) == 0 || before[len(before)-1] != "edit") {
+				t.Errorf("sent before the check: %q, want the saved solve's edit last", before)
+			}
+		})
+	}
 }
 
 // Clicks the timer refuses get a private line, or, for a click it can't take

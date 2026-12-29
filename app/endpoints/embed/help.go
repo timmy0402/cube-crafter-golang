@@ -23,6 +23,7 @@ func Help() discord.EmbedRequest {
 			{Name: "/daily", Value: "Start your daily section with timer"},
 			{Name: "/leaderboard", Value: "Get your server daily leaderboard"},
 			{Name: "/reminder set / disable / show", Value: "Opt in to a daily reminder DM at your chosen time + timezone"},
+			{Name: "/level_roles on / off", Value: "For server admins: give members a role for their 3x3 level (sub-30, sub-20…)"},
 		},
 	}
 }

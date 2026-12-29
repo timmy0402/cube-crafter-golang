@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -149,6 +150,10 @@ func TestCopyAllRollsBack(t *testing.T) {
 
 func TestCopyAllWrongVersion(t *testing.T) {
 	pool := newTestPool(t)
+	latest, err := latestMigration()
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Pretend the database is one migration behind, inside a transaction that
 	// is rolled back, so other tests see the real version.
 	tx, err := pool.Begin(t.Context())
@@ -161,7 +166,7 @@ func TestCopyAllWrongVersion(t *testing.T) {
 	}
 	// A pgx.Tx can Begin too, so copyAll runs in a savepoint of tx.
 	err = copyAll(t.Context(), tx, sampleSource(), quietLogger)
-	if err == nil || !strings.Contains(err.Error(), "want 8") {
-		t.Fatalf("copyAll on migration 7 = %v, want a version error", err)
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("want %d", latest)) {
+		t.Fatalf("copyAll on migration %d = %v, want a version error", latest-1, err)
 	}
 }

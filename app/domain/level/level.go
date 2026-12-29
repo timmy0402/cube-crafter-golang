@@ -3,6 +3,7 @@
 package level
 
 import (
+	"iter"
 	"slices"
 	"time"
 
@@ -22,6 +23,9 @@ type Level int
 // barriers are the levels, slowest first. The steps get smaller because each
 // second is harder to gain.
 var barriers = [...]Level{60, 45, 30, 25, 20, 15, 12, 10, 9, 8, 7, 6, 5}
+
+// All returns every level, slowest first.
+func All() []Level { return slices.Clone(barriers[:]) }
 
 // limit is the time an Ao12 has to be under.
 func (l Level) limit() time.Duration { return time.Duration(l) * time.Second }
@@ -53,6 +57,23 @@ func (l Level) Next() (next Level, ok bool) {
 		return 0, false
 	}
 	return barriers[i], true
+}
+
+// BestOf returns the fastest of these levels that someone at l has reached: l
+// itself when it is one of them, otherwise the closest slower one, since
+// whoever is sub-20 is also sub-25. It returns no level when l is no level, or
+// when each of them is faster than l.
+func (l Level) BestOf(levels iter.Seq[Level]) Level {
+	var best Level
+	if l == 0 {
+		return best
+	}
+	for b := range levels {
+		if b >= l && (best == 0 || b < best) {
+			best = b
+		}
+	}
+	return best
 }
 
 // Gap returns how much faster than ao12 an Ao12 has to be to reach l. It

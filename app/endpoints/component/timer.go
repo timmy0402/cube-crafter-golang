@@ -8,8 +8,10 @@ import (
 
 	"cubecrafter/app/adapter/discord"
 	"cubecrafter/app/domain/challenge"
+	"cubecrafter/app/domain/level"
 	"cubecrafter/app/endpoints"
 	"cubecrafter/app/endpoints/embed"
+	"cubecrafter/app/endpoints/levelrole"
 	"cubecrafter/app/endpoints/session"
 	"cubecrafter/app/usecase"
 )
@@ -76,8 +78,8 @@ func timerButtons(t session.Timer, disableAll bool) []discord.ComponentRequest {
 }
 
 // timerRoutes are the routes of the timer's buttons.
-func timerRoutes(timers *session.Store, record RecordSolve) []Route {
-	h := timerHandlers{timers: timers, record: record}
+func timerRoutes(timers *session.Store, record RecordSolve, levelRoles *levelrole.Check) []Route {
+	h := timerHandlers{timers: timers, record: record, levelRoles: levelRoles}
 	review := func(t session.Timer) *discord.InteractionCallbackRequest {
 		return update(embed.TimerReview(t.Attempt, ""), TimerButtons(t))
 	}
@@ -99,8 +101,9 @@ func timerRoutes(timers *session.Store, record RecordSolve) []Route {
 }
 
 type timerHandlers struct {
-	timers *session.Store
-	record RecordSolve
+	timers     *session.Store
+	record     RecordSolve
+	levelRoles *levelrole.Check
 }
 
 // clickOf is the click in, for the store.
@@ -182,6 +185,9 @@ func (h timerHandlers) confirm(ctx context.Context, in *discord.Interaction) (*d
 	// Saved: set before the reply is built, so a panic from here on can't
 	// offer the attempt for saving a second time.
 	done = true
+	if t.Puzzle == level.Puzzle {
+		h.levelRoles.AfterReply(ctx, in)
+	}
 	return update(embed.SolveCompleted(embed.CompletedSolve{
 		Username:  t.Username,
 		Puzzle:    t.Puzzle,

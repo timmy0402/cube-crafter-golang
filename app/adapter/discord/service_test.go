@@ -422,3 +422,134 @@ func TestServiceSendMessage(t *testing.T) {
 		}
 	})
 }
+
+// jsonServer answers every request with this status and body, and gives the
+// last request it received.
+func jsonServer(t *testing.T, status int, body string) (*httptest.Server, func() recordedRequest) {
+	t.Helper()
+	var (
+		mu  sync.Mutex
+		got recordedRequest
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		got = recordedRequest{r.Method, r.URL.Path, r.Header.Get("Content-Type"), string(b)}
+		mu.Unlock()
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return srv, func() recordedRequest {
+		mu.Lock()
+		defer mu.Unlock()
+		return got
+	}
+}
+
+func TestServiceMemberRoles(t *testing.T) {
+	srv, last := jsonServer(t, http.StatusOK, `{"user": {"id": "500"}, "roles": ["41771983423143936", "7"], "joined_at": "2026-01-01T00:00:00Z"}`)
+	got, err := NewService(testClient(t, srv, "t")).MemberRoles(t.Context(), 300, 500)
+	if err != nil || !slices.Equal(got, []int64{41771983423143936, 7}) {
+		t.Fatalf("MemberRoles = %v, %v; want both roles", got, err)
+	}
+	if r := last(); r.method != http.MethodGet || r.path != "/api/v10/guilds/300/members/500" {
+		t.Errorf("request = %s %s, want GET of member 500", r.method, r.path)
+	}
+}
+
+func TestServiceGuildRoles(t *testing.T) {
+	srv, last := jsonServer(t, http.StatusOK, `[
+		{"id": "300", "name": "@everyone", "position": 0, "permissions": "1024", "managed": false},
+		{"id": "9", "name": "Cube Crafter", "position": 4, "permissions": "268435456", "managed": true, "tags": {"bot_id": "900"}}
+	]`)
+	got, err := NewService(testClient(t, srv, "t")).GuildRoles(t.Context(), 300)
+	want := []Role{{ID: 300, Permissions: PermissionViewChannel}, {ID: 9, Permissions: PermissionManageRoles, Position: 4}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("GuildRoles = %+v, %v; want %+v", got, err, want)
+	}
+	if r := last(); r.method != http.MethodGet || r.path != "/api/v10/guilds/300/roles" {
+		t.Errorf("request = %s %s, want GET of the roles", r.method, r.path)
+	}
+}
+
+// The role is sent with no permissions: left out, it would get @everyone's.
+func TestServiceCreateRole(t *testing.T) {
+	srv, last := jsonServer(t, http.StatusOK, `{"id": "41771983423143937", "name": "Sub-20", "permissions": "0", "position": 1}`)
+	id, err := NewService(testClient(t, srv, "t")).CreateRole(t.Context(), 300, "Sub-20")
+	if err != nil || id != 41771983423143937 {
+		t.Fatalf("CreateRole = %d, %v; want the new role's ID", id, err)
+	}
+	want := recordedRequest{http.MethodPost, "/api/v10/guilds/300/roles", "application/json", `{"name":"Sub-20","permissions":"0"}`}
+	if got := last(); got != want {
+		t.Errorf("request = %+v, want %+v", got, want)
+	}
+
+	srv, _ = jsonServer(t, http.StatusOK, `{}`)
+	if id, err := NewService(testClient(t, srv, "t")).CreateRole(t.Context(), 300, "Sub-20"); err == nil {
+		t.Errorf("CreateRole = %d with no ID in the answer, want an error", id)
+	}
+}
+
+// The calls that answer 204 with no body.
+func TestServiceRoleChanges(t *testing.T) {
+	tests := []struct {
+		name         string
+		do           func(context.Context, *Service) error
+		method, path string
+	}{
+		{"add", func(ctx context.Context, s *Service) error { return s.AddMemberRole(ctx, 300, 500, 9) },
+			http.MethodPut, "/api/v10/guilds/300/members/500/roles/9"},
+		{"remove", func(ctx context.Context, s *Service) error { return s.RemoveMemberRole(ctx, 300, 500, 9) },
+			http.MethodDelete, "/api/v10/guilds/300/members/500/roles/9"},
+		{"delete", func(ctx context.Context, s *Service) error { return s.DeleteRole(ctx, 300, 9) },
+			http.MethodDelete, "/api/v10/guilds/300/roles/9"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, last := recordingServer(t, http.StatusNoContent)
+			if err := tt.do(t.Context(), NewService(testClient(t, srv, "t"))); err != nil {
+				t.Fatalf("err = %v, want nil", err)
+			}
+			if got := last(); got.method != tt.method || got.path != tt.path || got.body != "" {
+				t.Errorf("request = %+v, want %s %s with no body", got, tt.method, tt.path)
+			}
+		})
+	}
+}
+
+// Each reason Discord gives for refusing a call about roles matches its own
+// error and no other. The answers are fakes with the codes of Discord's list.
+func TestServiceRoleErrors(t *testing.T) {
+	all := []error{usecase.ErrMissingPermission, usecase.ErrUnknownGuild, usecase.ErrUnknownMember, usecase.ErrUnknownRole,
+		usecase.ErrTooManyRoles, usecase.ErrRateLimited, usecase.ErrRecipientUnreachable}
+	tests := []struct {
+		name   string
+		status int
+		body   string
+		want   error // nil for none of all
+	}{
+		{"missing permissions", http.StatusForbidden, `{"message": "Missing Permissions", "code": 50013}`, usecase.ErrMissingPermission},
+		{"missing access", http.StatusForbidden, `{"message": "Missing Access", "code": 50001}`, usecase.ErrMissingPermission},
+		{"any other 403", http.StatusForbidden, `{"message": "Two factor is required", "code": 60003}`, usecase.ErrMissingPermission},
+		{"unknown guild", http.StatusNotFound, `{"message": "Unknown Guild", "code": 10004}`, usecase.ErrUnknownGuild},
+		{"unknown member", http.StatusNotFound, `{"message": "Unknown Member", "code": 10007}`, usecase.ErrUnknownMember},
+		{"unknown role", http.StatusNotFound, `{"message": "Unknown Role", "code": 10011}`, usecase.ErrUnknownRole},
+		{"250 roles", http.StatusBadRequest, `{"message": "Maximum number of guild roles reached (250)", "code": 30005}`, usecase.ErrTooManyRoles},
+		{"an outage", http.StatusServiceUnavailable, `upstream connect error`, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, _ := jsonServer(t, tt.status, tt.body)
+			err := NewService(testClient(t, srv, "t")).AddMemberRole(t.Context(), 300, 500, 9)
+			if err == nil || !strings.Contains(err.Error(), "PUT /guilds/{guild}/members/{user}/roles/{role}: "+strconv.Itoa(tt.status)) {
+				t.Fatalf("err = %v, want the route and status %d", err, tt.status)
+			}
+			for _, e := range all {
+				if got := errors.Is(err, e); got != (e == tt.want) {
+					t.Errorf("matches %q: %v, want %v", e, got, e == tt.want)
+				}
+			}
+		})
+	}
+}

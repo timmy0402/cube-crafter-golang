@@ -31,6 +31,10 @@ type ApplicationCommandRequest struct {
 	Description string                 `json:"description"` // 1-100 characters
 	Type        CommandType            `json:"type,omitzero"`
 	Options     []CommandOptionRequest `json:"options,omitempty"` // at most 25, required ones first
+	// DefaultMemberPermissions is what a member needs for Discord to show them
+	// the command and let them use it, unless a server's admins choose
+	// otherwise. 0 leaves it out: everyone may use the command.
+	DefaultMemberPermissions Permissions `json:"default_member_permissions,string,omitzero"`
 }
 
 // CommandOptionRequest is one option of a command, or a subcommand or group
