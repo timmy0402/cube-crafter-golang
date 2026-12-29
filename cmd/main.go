@@ -137,7 +137,8 @@ func run(logger *slog.Logger) error {
 		Timers:          timers,
 		Algorithms:      algorithms,
 	})
-	if err := discordService.RegisterCommands(ctx, appID, devGuildID, command.Definitions(commands)); err != nil {
+	definitions := command.Definitions(commands)
+	if err := discordService.RegisterCommands(ctx, appID, devGuildID, definitions); err != nil {
 		return fmt.Errorf("register commands: %w", err)
 	}
 	if devGuildID != 0 {
@@ -184,14 +185,18 @@ func run(logger *slog.Logger) error {
 	jobsCtx, stopJobs := context.WithCancel(ctx)
 	defer stopJobs()
 	clock := usecase.ClockFunc(time.Now)
-	topggStats, botlistStats := botListPosters(cfg, appID, devGuildID, logger)
+	topggStats, botList := botListPosters(cfg, appID, devGuildID, logger)
+	if botList != nil {
+		// In the background, so a slow DiscordBotList doesn't delay the start.
+		go postCommands(ctx, botList, definitions, logger)
+	}
 	jobs := scheduler.NewRunner(logger)
 	jobs.StartWhen(jobsCtx, gw.Ready(), job.All(job.Deps{
 		DailyScramble: usecase.NewGenerateDailyScramble(db, scrambles, clock),
 		Reminders:     usecase.NewDispatchReminders(db, db, job.DMReminder{Sender: discordService}, clock),
 		Gateway:       gw,
 		TopGG:         topggStats,
-		BotList:       botlistStats,
+		BotList:       botList,
 		Pool: func() job.PoolStats {
 			s := pool.Stat()
 			return job.PoolStats{
@@ -209,16 +214,22 @@ func run(logger *slog.Logger) error {
 	return err
 }
 
-// botListTimeout bounds one post of the server count to a bot list.
+// botListTimeout bounds one post to a bot list.
 const botListTimeout = 10 * time.Second
 
-// botListPosters returns the clients that post the server count to Top.gg and
-// DiscordBotList. Each is nil, and posts nothing, unless its token is set and
-// the commands are registered globally, which only production does. Top.gg
-// knows the bot by its token alone, so a production token left in a
-// development config would otherwise post the test bot's count to the
-// production listing.
-func botListPosters(cfg *platformconfig.Config, appID, devGuildID int64, logger *slog.Logger) (topggStats, botlistStats job.StatsPoster) {
+// discordBotList posts the server count and the commands to DiscordBotList.
+// *botlist.Client satisfies it.
+type discordBotList interface {
+	job.StatsPoster
+	PostCommands(ctx context.Context, cmds []discord.ApplicationCommandRequest) error
+}
+
+// botListPosters returns the clients that post to Top.gg and DiscordBotList.
+// Each is nil, and posts nothing, unless its token is set and the commands are
+// registered globally, which only production does. Top.gg knows the bot by its
+// token alone, so a production token left in a development config would
+// otherwise post the test bot's count to the production listing.
+func botListPosters(cfg *platformconfig.Config, appID, devGuildID int64, logger *slog.Logger) (topggStats job.StatsPoster, botList discordBotList) {
 	if devGuildID != 0 {
 		logger.Info("bot-list posts off: commands are registered to a dev guild")
 		return nil, nil
@@ -228,12 +239,23 @@ func botListPosters(cfg *platformconfig.Config, appID, devGuildID int64, logger 
 		topggStats = topgg.NewClient(httpClient, cfg.Topgg.Token)
 	}
 	if cfg.Botlist.Token != "" {
-		botlistStats = botlist.NewClient(httpClient, appID, cfg.Botlist.Token)
+		botList = botlist.NewClient(httpClient, appID, cfg.Botlist.Token)
 	}
-	if topggStats == nil && botlistStats == nil {
+	if topggStats == nil && botList == nil {
 		logger.Info("bot-list posts off: no topgg or botlist token")
 	}
-	return topggStats, botlistStats
+	return topggStats, botList
+}
+
+// postCommands sends the commands to DiscordBotList, once per start: they only
+// change with a new version of the bot. A failure is logged and not retried,
+// so the bot's page keeps its old list until the next start.
+func postCommands(ctx context.Context, list discordBotList, cmds []discord.ApplicationCommandRequest, logger *slog.Logger) {
+	if err := list.PostCommands(ctx, cmds); err != nil {
+		logger.Warn("commands not posted", "list", "botlist", "err", err)
+		return
+	}
+	logger.Info("commands posted", "list", "botlist", "count", len(cmds))
 }
 
 // algorithmImages preloads the pictures /oll and /pll show, from the bucket in

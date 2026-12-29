@@ -1,5 +1,5 @@
-// Package botlist posts the bot's server count to DiscordBotList
-// (discordbotlist.com).
+// Package botlist posts the bot's server count and its commands to
+// DiscordBotList (discordbotlist.com).
 package botlist
 
 import (
@@ -11,13 +11,18 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+
+	"cubecrafter/app/adapter/discord"
 )
 
 // baseURL is DiscordBotList's API.
 const baseURL = "https://discordbotlist.com/api/v1"
 
-// route names the call in errors.
-const route = "POST /api/v1/bots/{id}/stats"
+// The routes, as errors name them.
+const (
+	statsRoute    = "POST /api/v1/bots/{id}/stats"
+	commandsRoute = "POST /api/v1/bots/{id}/commands"
+)
 
 // Client posts to DiscordBotList. Create it with NewClient.
 type Client struct {
@@ -42,16 +47,31 @@ type statsRequest struct {
 // PostStats sets the bot's server count on DiscordBotList. Its errors never
 // include the token.
 func (c *Client) PostStats(ctx context.Context, guilds int) error {
-	body, err := json.Marshal(statsRequest{Guilds: guilds})
+	return c.post(ctx, statsRoute, "/stats", c.token, statsRequest{Guilds: guilds})
+}
+
+// PostCommands sends the bot's commands to DiscordBotList, which shows them on
+// the bot's page. The body is the list Discord gets when the commands are
+// registered. Its errors never include the token.
+func (c *Client) PostCommands(ctx context.Context, cmds []discord.ApplicationCommandRequest) error {
+	// This route's docs ask for "Bot <token>"; the server count's ask for the
+	// token alone.
+	return c.post(ctx, commandsRoute, "/commands", "Bot "+c.token, cmds)
+}
+
+// post sends body as JSON to path under the bot's own URL, with auth as the
+// Authorization header. Errors name route.
+func (c *Client) post(ctx context.Context, route, path, auth string, body any) error {
+	b, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("botlist: %s: %w", route, err)
 	}
-	u := c.baseURL + "/bots/" + strconv.FormatInt(c.appID, 10) + "/stats"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	u := c.baseURL + "/bots/" + strconv.FormatInt(c.appID, 10) + path
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(b))
 	if err != nil {
 		return fmt.Errorf("botlist: %s: %w", route, err)
 	}
-	req.Header.Set("Authorization", c.token)
+	req.Header.Set("Authorization", auth)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
