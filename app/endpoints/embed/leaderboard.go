@@ -2,7 +2,6 @@ package embed
 
 import (
 	"fmt"
-	"strings"
 	"unicode/utf8"
 
 	"cubecrafter/app/adapter/discord"
@@ -19,54 +18,57 @@ const (
 	NoDailySolvesToday = "No daily solves found for today."
 )
 
-// maxFieldValue is the most characters an embed field's value may have.
-const maxFieldValue = 1024
+// maxDescription is the most characters an embed's description may have.
+const maxDescription = 4096
 
 // levelsFooter explains the levels next to the names on a leaderboard.
 const levelsFooter = "Levels come from each member's best 3x3 Ao12."
 
-// Leaderboard is the /leaderboard embed: each member's name, with their level
-// if they have one, and time, in the order given. Rows stop before either
-// field would pass Discord's 1,024 characters, and the description then says
-// how many were left out.
+// Leaderboard is the /leaderboard embed: one numbered line per member, in the
+// order given, with their name, their level if they have one, and their time.
+// Everything about a member is on one line, so a long name that wraps can't
+// move a time next to someone else. Lines stop before the description would
+// pass Discord's 4,096 characters, and its last line then says how many were
+// left out.
 func Leaderboard(guildName string, standings []challenge.Standing) discord.EmbedRequest {
-	var (
-		names, times     []string
-		nameLen, timeLen int
-		footer           *discord.EmbedFooterRequest
-	)
-	for _, s := range standings {
-		name, result := s.Username, attemptTime(s.Attempt)
-		if s.Level != 0 {
-			name += " · " + levelName(s.Level)
-		}
-		sep := 0 // the newline before every line but the first
-		if len(names) > 0 {
-			sep = 1
-		}
-		n, t := nameLen+sep+utf8.RuneCountInString(name), timeLen+sep+utf8.RuneCountInString(result)
-		if n > maxFieldValue || t > maxFieldValue {
+	description := "Today's solve time leaderboard of the server\n"
+	length := utf8.RuneCountInString(description)
+	var footer *discord.EmbedFooterRequest
+	for i, s := range standings {
+		line := "\n" + leaderboardLine(i+1, s)
+		length += utf8.RuneCountInString(line)
+		// The line saying how many are left has to fit after this one too.
+		if length+utf8.RuneCountInString(leaderboardRest(len(standings)-i-1)) > maxDescription {
+			description += leaderboardRest(len(standings) - i)
 			break
 		}
-		names, times = append(names, name), append(times, result)
-		nameLen, timeLen = n, t
+		description += line
 		if s.Level != 0 {
 			footer = &discord.EmbedFooterRequest{Text: levelsFooter}
 		}
-	}
-
-	description := "Today's solve time leaderboard of the server"
-	if more := len(standings) - len(names); more > 0 {
-		description += fmt.Sprintf("\n…and %d more.", more)
 	}
 	return discord.EmbedRequest{
 		Title:       fmt.Sprintf("%s's Daily Leaderboard", guildName),
 		Description: description,
 		Color:       ColorBlue,
-		Fields: []discord.EmbedFieldRequest{
-			{Name: "Name", Value: strings.Join(names, "\n"), Inline: true},
-			{Name: "Time", Value: strings.Join(times, "\n"), Inline: true},
-		},
-		Footer: footer,
+		Footer:      footer,
 	}
+}
+
+// leaderboardLine shows one member: "1. amy · Sub-20 · **11.00s**".
+func leaderboardLine(place int, s challenge.Standing) string {
+	name := s.Username
+	if s.Level != 0 {
+		name += " · " + levelName(s.Level)
+	}
+	return fmt.Sprintf("%d. %s · **%s**", place, name, attemptTime(s.Attempt))
+}
+
+// leaderboardRest is the line that says how many members were left out, or ""
+// when none were.
+func leaderboardRest(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("\n…and %d more.", n)
 }
