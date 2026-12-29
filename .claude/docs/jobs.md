@@ -1,13 +1,13 @@
 # Background jobs and the welcome message
 
-The bot does five things on a schedule, none started by a user: it writes the daily challenge, sends daily reminders, rotates its status, logs what it holds (goroutines, memory, database connections, timers; added 2026-12-20), and posts its server count to two bot lists. It also posts a welcome embed when it is added to a server. Built in phase 6 (Build Plan 8, 10).
+The bot does five things on a schedule, none started by a user: it writes the daily challenge, sends daily reminders, rotates its status, logs what it holds (goroutines, memory, database connections, timers; added 2026-12-20), and posts its server count to two bot lists. It also posts a welcome embed when it is added to a server, and sends its command list to DiscordBotList once per start (added 2026-12-28). Built in phase 6 (Build Plan 8, 10).
 
 Fixed choices: the jobs start once every shard is READY and stop at shutdown; each runs once at start, then on its schedule; runs of one job never overlap; the schedule code (`app/platform/scheduler`) knows nothing about what a job does; every user-visible string is in `embed/`.
 
 References:
 - <https://docs.discord.com/developers/resources/user> (Create DM), `resources/message` (Create Message), `topics/opcodes-and-status-codes` (JSON error codes)
 - <https://docs.discord.com/developers/events/gateway-events> (Guild Create, Ready, the Activity types), `topics/permissions` (Permission Overwrites)
-- <https://docs.top.gg/api/v1/projects> (metrics), <https://docs.discordbotlist.com/bot-statistics>
+- <https://docs.top.gg/api/v1/projects> (metrics), <https://docs.discordbotlist.com/bot-statistics>, <https://docs.discordbotlist.com/commands-list>
 
 ## Files
 
@@ -22,8 +22,8 @@ References:
 | `app/endpoints/embed/jobs.go`, `welcome.go` | `DailyReminderDM`, `Statuses(servers)`, `Welcome()`. |
 | `app/adapter/discord/` | `SendDM`, `SendMessage` and `*APIError` (`service.go`), `CreateDM`, `CreateMessage` (`apiclient.go`), `channel.go`, `guild.go` (`DecodeGuildCreate`), `permissions.go` (`ChannelPermissions`). |
 | `app/adapter/discord/gateway/` | `Event.Joined`, `Manager.UserID()` (see `gateway.md`). |
-| `app/adapter/topgg/client.go`, `app/adapter/botlist/client.go` | `PostStats(ctx, guilds)` for each list. |
-| `cmd/main.go` | The wiring, and `botListPosters`. |
+| `app/adapter/topgg/client.go`, `app/adapter/botlist/client.go` | `PostStats(ctx, guilds)` for each list, and `botlist`'s `PostCommands(ctx, cmds)`. |
+| `cmd/main.go` | The wiring, `botListPosters`, and `postCommands` (the command list, once per start). |
 
 **Dependencies:** `scheduler` imports only the standard library. `job` imports `scheduler`, `usecase` (result types), `embed`, `discord` and `gateway`; `event` imports `endpoints`, `discord` and `embed`. The use cases import only the domain and `usecase`, as `usecase_test.go` requires: `DispatchReminders` reaches Discord through `Notifier`, whose one method is named for its intent so the message text stays in `embed`.
 
@@ -105,7 +105,9 @@ flowchart TD
 - **Only in production.** `botListPosters` in `cmd/main.go` returns a poster only when its token is set **and** `discord.dev_guild_id` is empty (commands registered globally, as only production does); otherwise it logs `bot-list posts off: commands are registered to a dev guild` or `… no topgg or botlist token`. The second condition is there because Top.gg's v1 API knows the bot by its token alone, so a dev bot with a token would post its own count. DiscordBotList's URL carries the application ID, so it refuses another bot (`404 Bot does not exist`).
 - **Top.gg** uses its **v1** API, the owner's choice: `PATCH https://top.gg/api/v1/projects/@me/metrics`, `Authorization: Bearer <token>`, `{"server_count": N}`, 204. A legacy v0 token (Python's, raw in `Authorization` on `POST /api/bots/{id}/stats`) is refused by v1, so `topgg.token` must be a v1 project token. A post logs `job: server count posted list=topgg servers=N`. The config is read once at startup, so a token changed on a running bot is used from its next start.
 - **DiscordBotList:** `POST https://discordbotlist.com/api/v1/bots/{app id}/stats`, `Authorization: <token>`, `{"guilds": N}`, as Python sent.
-- Errors name the route (`PATCH /api/v1/projects/@me/metrics`, `POST /api/v1/bots/{id}/stats`), never the token. Each post has a 10 s HTTP timeout.
+- **The command list, DiscordBotList only:** `POST https://discordbotlist.com/api/v1/bots/{app id}/commands`, `Authorization: Bot <token>` (this route's docs ask for the `Bot ` prefix, the count's don't), the body the same array Discord gets (`command.Definitions`, computed once for both). `postCommands` in `cmd/main.go` sends it **once per start**, on its own goroutine so a slow DiscordBotList doesn't delay the start. It isn't a job, the owner's choice: commands only change with a deploy, which restarts the bot. The cost: a failed post isn't retried, so the page keeps its old list until the next start. The same production-only condition covers it.
+  - The docs don't say whether a post replaces the list or adds to it, and only this page mentions the prefix. **Not checked live yet:** after the first deploy, look for `commands posted` in the log and the commands on the bot's page, and for duplicates after the next restart.
+- Errors name the route (`PATCH /api/v1/projects/@me/metrics`, `POST /api/v1/bots/{id}/stats`, `POST /api/v1/bots/{id}/commands`), never the token. Each post has a 10 s HTTP timeout.
 
 ## The welcome message
 
@@ -124,14 +126,17 @@ gw := gateway.NewManager(options)
 router.OnGuildJoin(event.Welcome(discordService, gw, logger))
 
 jobsCtx, stopJobs := context.WithCancel(ctx) // ctx ends at SIGTERM or Ctrl+C
-topggStats, botlistStats := botListPosters(cfg, appID, devGuildID, logger)
+topggStats, botList := botListPosters(cfg, appID, devGuildID, logger)
+if botList != nil {
+    go postCommands(ctx, botList, definitions, logger) // once per start, not a job
+}
 jobs := scheduler.NewRunner(logger)
 jobs.StartWhen(jobsCtx, gw.Ready(), job.All(job.Deps{
     DailyScramble: usecase.NewGenerateDailyScramble(db, scrambles, clock),
     Reminders:     usecase.NewDispatchReminders(db, db, job.DMReminder{Sender: discordService}, clock),
     Gateway:       gw,
     TopGG:         topggStats, // nil: no job
-    BotList:       botlistStats,
+    BotList:       botList,
     Log:           logger,
 })...)
 err = gw.Run(ctx)
@@ -151,9 +156,9 @@ At SIGTERM the jobs stop while the gateway drains its handlers. Nothing in a job
 
 ## Logs
 
-At Info: `bot-list posts off: …` once at boot (in development), `job: daily scramble created|already there date=…`, `job: reminders checked due=… sent=… already_played=… unreachable=… deferred=… failed=…` when one was due (`deferred` every minute while today's challenge isn't written), `job: server count posted list=… servers=…`, `event: joined guild guild=… name=…`, `event: welcome sent|refused …`, `event: no channel to post the welcome in`.
+At Info: `bot-list posts off: …` once at boot (in development), `job: daily scramble created|already there date=…`, `job: reminders checked due=… sent=… already_played=… unreachable=… deferred=… failed=…` when one was due (`deferred` every minute while today's challenge isn't written), `job: server count posted list=… servers=…`, `commands posted list=botlist count=…` once per start (production), `event: joined guild guild=… name=…`, `event: welcome sent|refused …`, `event: no channel to post the welcome in`.
 
-At Warn: `scheduler: job failed job=… err=… next=…` (any failed run, with its next try), `job: reminder failed err=reminder N: …`, `job: reminders stopped early, the rest wait for the next check err=reminder N: …` (a 429 or a timed-out DM), `job: reminder skipped: its stored time or zone doesn't parse reminder=N` (once per process), `event: welcome failed`, `event: the bot's member is missing from GUILD_CREATE, skipping welcome`. At Error: `endpoints: dropping guild join`.
+At Warn: `scheduler: job failed job=… err=… next=…` (any failed run, with its next try), `commands not posted list=botlist err=…` (not retried), `job: reminder failed err=reminder N: …`, `job: reminders stopped early, the rest wait for the next check err=reminder N: …` (a 429 or a timed-out DM), `job: reminder skipped: its stored time or zone doesn't parse reminder=N` (once per process), `event: welcome failed`, `event: the bot's member is missing from GUILD_CREATE, skipping welcome`. At Error: `endpoints: dropping guild join`.
 
 ## Testing
 
@@ -170,7 +175,7 @@ No database test is new: the jobs use existing queries (`ActiveDailyReminders`, 
 | `usecase/dispatch_reminders_test.go` | **The clock moved, not waited for:** a 20:00 Los Angeles reminder over two days fires once each local day, storing the local date though the UTC date is ahead; played on the UTC challenge date: marked, no DM; played only on the local date: sent (14.11); a failed mark comes after the message, which went out, and leaves the reminder unmarked for the next check (the price of marking after sending); unreachable counted apart from another failure, both marked; bad IDs passed through; shutdown stops before the next reminder without cutting the message in flight. The review fixes (Review fixes, below): no challenge yet: deferred, unmarked, then sent once it is written; a 429 on the second of three: the first sent, the second left at yesterday's date, the third not reached, both sent at the next check; a timeout on the second: it is marked, the third goes at the next check; shutdown during the mark: the mark still written, so the DM won't repeat, the next reminder untouched. Fakes `ActiveDailyReminders`, `MarkReminderSent` (`markErr`, and `onMark`, which cancels the check mid-mark; a cancelled context gets the mark written and then its error, as a database can), `InsertDailyScramble` and `fakeNotifier` in `mock_test.go`; every test stores the day's challenge (`addChallenges`). |
 | `job/job_test.go`, `presence_test.go`, `reminders_test.go` | A bot-list job only for a list with a poster; the posted count is the gateway's; the status cycles through the three activities, online, then starts again; `DMReminder` sends Python's exact text to the user. |
 | `event/welcome_test.go` | `welcomeChannel`: the system channel; refused there, the first channel by position where the bot may post (not a voice channel, not a later one); an announcement channel; no system channel; nowhere. `Welcome`: sent with the embed, a 403 logged at Info, another failure at Warn, nowhere to post, the bot's member missing. |
-| `topgg/client_test.go`, `botlist/client_test.go` | Method, path, `Authorization` (Bearer for Top.gg, raw for DBL), JSON body; a 401's error names the route and leaves out the token. |
+| `topgg/client_test.go`, `botlist/client_test.go` | Method, path, `Authorization` (Bearer for Top.gg; for DBL the raw token with the count, `Bot <token>` with the commands), JSON body (the commands' with a subcommand and its option); a 401's error names the route and leaves out the token. |
 | `discord/...` | `SendDM`, `SendMessage`, `APIError`, `DecodeGuildCreate`, `ChannelPermissions` (router.md, Testing); `Event.Joined` for each GUILD_CREATE case and READY's user ID (`gateway/shard_test.go`, `TestGuildCreateJoined`), and no join after an undecodable READY (`TestGuildCreateAfterUndecodableReadyIsNotAJoin`); a DM refused with a long 429 matching `ErrRateLimited` after one message attempt (`TestServiceSendDMRateLimited`); `Client.Do` returning a 429 at once when the wait outlasts the deadline (`TestDoReturns429WhenWaitOutlastsDeadline`). |
 
 ## Live check
