@@ -21,6 +21,8 @@ Fixed choices:
 | `daily_scramble.go` | `GetDailyScramble`, `InsertDailyScramble`. |
 | `daily_solve.go` | `GetDailySolve`, `InsertDailySolve`, `Leaderboard` (and its `standingRow`). |
 | `daily_reminder.go` | `UpsertDailyReminder`, `GetDailyReminder`, `DisableDailyReminder`, `ActiveDailyReminders` (and its `activeReminderRow`), `MarkReminderSent`. |
+| `level_role.go` | `GetLevelRoles`, `UpsertLevelRole`, `DeleteLevelRole`. |
+| `level_role_member.go` | `GetLevelRoleState` (and its `levelRoleStateRow`), `UpsertLevelRoleMember`, `DeleteLevelRoleMember`, `DeleteLevelRoleMembers`. |
 | `command.go` | `LogCommand`. |
 | `migrate.go` | `Migrate`, used by `cmd/migrate` and the tests. |
 
@@ -49,6 +51,11 @@ Fixed choices:
 | `DisableDailyReminder(userID)` | `found bool` | |
 | `ActiveDailyReminders()` | `[]reminder.Active, badIDs` | Joined to `users` for the Discord ID. A row whose stored time or zone no longer parses is skipped and its ID returned, for the dispatcher to log: the adapter has no logger, and one bad row mustn't stop the rest. |
 | `MarkReminderSent(reminderID, localDay)` | | `localDay` is the user's local date, `Schedule.LocalDate(now)`, not the UTC date. Unconditional; the reminder job calls it after the DM. |
+| `GetLevelRoles(guildID)` | `map[level.Level]int64` | The role of each level. Empty when level roles are off. |
+| `UpsertLevelRole(guildID, l, roleID)`, `DeleteLevelRole(guildID, roleID)` | | |
+| `GetLevelRoleState(discordID)` | `usecase.LevelRoleState` | One query after every 3x3 solve: the best Ao12 for `level.Puzzle`, and every server that is on, one row each, with its roles as arrays and the user's `level_role_members` row. No servers for a user with no row. |
+| `UpsertLevelRoleMember(userID, guildID, roleID, at)` | | `roleID` 0 writes NULL: not a member at that time. Writes nothing for a server without level roles, so a check still running during `/level_roles off` leaves no row behind. |
+| `DeleteLevelRoleMember(userID, guildID)`, `DeleteLevelRoleMembers(guildID)` | | One user in a server, or all of them. |
 | `LogCommand(name)` | | `command_log` and the monthly `command_track` count, in one statement. |
 
 ## Conversions
@@ -96,6 +103,7 @@ Without `TEST_DATABASE_URL`, only `model_test.go` (and migratedata's transform a
 | `daily_solve_test.go` | Get and insert; another day is separate; a second entry is `ErrAlreadyEntered` and the transaction stays usable; the leaderboard over 3,000 member IDs, with another day and a non-member excluded, sorted by `Rank`; the level from the 3x3 Ao12 only, and none for a user with no stats or only 4x4 ones. |
 | `daily_reminder_test.go` | The documented reminder rules: new reminder never sent (NULL), `MarkReminderSent` stores that very date (checked as text), disable, upsert again re-activates and clears `last_sent_date`; the zero `Schedule` refused; disable with none; `ActiveDailyReminders` leaves out a disabled one and reports a bad zone. |
 | `sqlclient_test.go` | `WithTx` rollback, commit and savepoint; the same through `TxManager`. |
+| `level_role_test.go`, `level_role_member_test.go` | A role replaced, forgotten, kept apart per server, and refused twice. The state with a role given, not a member and never checked, the 3x3 Ao12 only, another user, no user row; deletes; nothing stored for a server that is off; 150 servers. |
 | `command_test.go` | `LogCommand` counts per month. |
 
 ## `cmd/migratedata`

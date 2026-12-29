@@ -5,7 +5,7 @@
 Fixed choices:
 - One struct per use case, built with a constructor that takes the ports it needs, and one `Execute` method that returns a plain result (Build Plan 5).
 - Imports: the standard library, `app/domain` and `app/usecase` only. `usecase_test.go` enforces it.
-- A write runs in one transaction, and calls `EnsureUser` first. Two exceptions, `DisableReminder` and the reminder job's `MarkReminderSent` (see Writes).
+- A write runs in one transaction, and calls `EnsureUser` first. Three exceptions: `DisableReminder`, the reminder job's `MarkReminderSent`, and the level role use cases (see Writes).
 - A refusal is a sentinel error returned from inside the transaction, so nothing it wrote survives.
 - Personal bests are only ever written by `recomputeBests`, from the whole history.
 
@@ -14,7 +14,7 @@ Fixed choices:
 | File | Contents |
 |---|---|
 | `usecase.go` | Package doc. |
-| `ports.go` | `UserRepo`, `SolveRepo`, `StatsRepo`, `ChallengeRepo`, `ReminderRepo`, `Store`, `TxManager`, `TxFunc`; `ScrambleSource` (`One`, `Many`), `Scramble{Text, Image}` and `ErrScramblerUnavailable`, which every error of a `ScrambleSource` wraps. `TrainerSource` (`Case`) and `TrainerCase{ID, Scramble}`: its errors wrap the same sentinel, and its sets and case IDs are plain strings, since this package can't import `catalog`. `SolutionSource` (`Solution`), `SolutionChecker` (`Check`: whether moves solve a scramble), and `*MovesError{Detail}`: moves a user gave that the Scrambler refuses, which doesn't match `ErrScramblerUnavailable`. `MemberSource` (`GuildMembers`) and `Guild{Name, MemberIDs}`, whose IDs may be shared and must not be changed. `Clock` (`Now`) and `ClockFunc`, a function that is a `Clock` as `TxFunc` is a `TxManager`: `cmd/main.go` wires `ClockFunc(time.Now)`. `Notifier` (`RemindDaily`, named for its intent so the message text stays in `embed`), `ErrRecipientUnreachable`, which a `Notifier`'s error wraps when the user can't be messaged, and `ErrRateLimited`, which it wraps when nothing was sent because of a rate limit. |
+| `ports.go` | `UserRepo`, `SolveRepo`, `StatsRepo`, `ChallengeRepo`, `ReminderRepo`, `Store`, `TxManager`, `TxFunc`; `ScrambleSource` (`One`, `Many`), `Scramble{Text, Image}` and `ErrScramblerUnavailable`, which every error of a `ScrambleSource` wraps. `TrainerSource` (`Case`) and `TrainerCase{ID, Scramble}`: its errors wrap the same sentinel, and its sets and case IDs are plain strings, since this package can't import `catalog`. `SolutionSource` (`Solution`), `SolutionChecker` (`Check`: whether moves solve a scramble), and `*MovesError{Detail}`: moves a user gave that the Scrambler refuses, which doesn't match `ErrScramblerUnavailable`. `MemberSource` (`GuildMembers`) and `Guild{Name, MemberIDs}`, whose IDs may be shared and must not be changed. `Clock` (`Now`) and `ClockFunc`, a function that is a `Clock` as `TxFunc` is a `TxManager`: `cmd/main.go` wires `ClockFunc(time.Now)`. `Notifier` (`RemindDaily`, named for its intent so the message text stays in `embed`), `ErrRecipientUnreachable`, which a `Notifier`'s error wraps when the user can't be messaged, and `ErrRateLimited`, which it wraps when nothing was sent because of a rate limit. For level roles: `LevelRoleRepo` with `LevelRoleState` and `LevelRoleServer`, `LevelRoleManager` with `GuildRoles`, `MemberRoleManager`, and `ErrMissingPermission`, `ErrUnknownGuild`, `ErrUnknownMember`, `ErrUnknownRole`, `ErrTooManyRoles`. |
 | `solve.go` | `ErrSolveNotFound`, `ErrNotYourSolve`; `ownedSolve` (a solve and its puzzle, if it is the user's); `recomputeBests` (`AllSolveTimes` → `solve.BestsFrom` → `UpsertUserStat`, returning the history it read). |
 | `solve_history.go` | `SolveHistory` (`/time`), `SolveHistoryResult`, `historyLength` (15), `average`. |
 | `personal_bests.go` | `ShowPersonalBests` (`/personal_bests`), `PersonalBestsResult`. |
@@ -31,6 +31,8 @@ Fixed choices:
 | `show_reminder.go` | `ShowReminder` (`/reminder show`). |
 | `disable_reminder.go` | `DisableReminder` (`/reminder disable`). |
 | `generate_daily.go` | `GenerateDailyScramble` (the daily scramble job), `GenerateDailyResult`. |
+| `enable_level_roles.go`, `disable_level_roles.go` | `EnableLevelRoles` and `DisableLevelRoles` (`/level_roles on`, `off`), with their results. |
+| `sync_level_roles.go` | `SyncLevelRoles` (the level role check), `SyncLevelRolesInput`, `SyncLevelRolesResult`, `ErrLevelRolesStopped`, its limits. |
 | `dispatch_reminders.go` | `DispatchReminders` (the reminder job), `DispatchResult`, `remind` (one reminder), `reminderLimit` (15 s), `reminderSendLimit` (10 s). |
 
 ## The use cases
@@ -54,6 +56,9 @@ Fixed choices:
 | `DisableReminder` | `UserRepo`, `ReminderRepo` | — | `(ctx, discordID) (found bool, error)`. `GetUser`, then `DisableDailyReminder`. `found` is false for no user row or no reminder; a reminder already off is found. |
 | `GenerateDailyScramble` | `ChallengeRepo`, `ScrambleSource`, `Clock` | — | `(ctx) (GenerateDailyResult, error)`. Today is `challenge.DateFor(clock.Now())`. `GetDailyScramble(today)`: found returns `Created: false` without calling the Scrambler. Otherwise `One(challenge.Puzzle)`, then `InsertDailyScramble` (`ON CONFLICT DO NOTHING`), whose `inserted` is `Created`. A Scrambler error (wrapping `ErrScramblerUnavailable`) writes nothing. |
 | `DispatchReminders` | `ReminderRepo`, `ChallengeRepo`, `Notifier`, `Clock` | — | `(ctx) (DispatchResult, error)`. Reads the clock once, then `ActiveDailyReminders`. At the first due one (`Schedule.IsDue`), `GetDailyScramble(today)`: while today's challenge isn't written, every due reminder is `Deferred`, unmarked. Otherwise each due one (`remind`), under its own context that shutdown doesn't cancel (`reminderLimit`, 15 s): `GetDailySolve` on the **UTC challenge date** (14.11), then `RemindDaily` unless the user has played, within `reminderSendLimit` (10 s), **then** `MarkReminderSent` with the user's local date, after every outcome but a 429 (the owner's choice: mark after sending). A failed read sends and marks nothing; a failed mark after a sent DM means the DM goes again at the next check. A 429 (`ErrRateLimited`) leaves it unmarked (`Deferred`) and stops the check; a timeout is marked (`Failed`) and stops it; `Halted` says why. Counts `Due`, `Sent`, `AlreadyPlayed`, `Unreachable` (`ErrRecipientUnreachable`), `Deferred`, collects `Failed` (each naming the reminder) and `BadIDs`; the error is only a failed first read or challenge lookup. Checks ctx only before starting a reminder. No transaction of its own (jobs.md). |
+| `EnableLevelRoles` | `LevelRoleRepo`, `LevelRoleManager`, a lock | — | `(ctx, guildID) (EnableLevelRolesResult, error)`. Creates the roles that are missing, each stored before the next. `ErrMissingPermission` before anything is created, `ErrTooManyRoles` with `Created` so far. |
+| `DisableLevelRoles` | the same | — | `(ctx, guildID) (DisableLevelRolesResult, error)`. Deletes and forgets each role, then the rows about the server's members. |
+| `SyncLevelRoles` | `LevelRoleRepo`, `MemberRoleManager`, `Clock` | — | `(ctx, SyncLevelRolesInput) (SyncLevelRolesResult, error)`. Gives the user the role of their level in every server that is on. Runs after a reply, never in a transaction. The one use case with state of its own (whose check is running, which servers rest), so there is only one. See `level-roles.md`. |
 
 A read use case reports a user with no row as `Registered: false` (or `ok` false), with no error. It never creates the row: only writes do.
 
@@ -68,6 +73,7 @@ A read use case reports a user with no row as `Registered: false` (or `ok` false
 - **`SetReminder` checks its input before the transaction**, since a bad time or zone needs nothing from the database. The domain's `ParseSchedule` is the one validator, for the forms and for rows read back.
 - **`DisableReminder` writes with no transaction and no `EnsureUser`** (Build Plan 5). It is a single `UPDATE`, and a user with no row has no reminder to turn off, so creating the row would be wrong. It reads the user with `GetUser` and stops there if there is none.
 - **So does `DispatchReminders`**, whose only write is `MarkReminderSent`, one `UPDATE` per due reminder after its DM, for users who already have a row (their reminder joins it). A transaction around a reminder would hold it open across a Discord call. The mark comes after the DM (the owner's choice): a failed mark can send the DM again at the next check, but nothing needs undoing after a rate limit (jobs.md).
+- **The level role use cases write with no transaction either.** Each write is one statement that follows a call to Discord, and a transaction would be held open across that call. A run that is cut short is finished by the next one (`level-roles.md`).
 
 ## Adding a use case
 
@@ -102,4 +108,5 @@ No database: every port is a fake (Build Plan 11: assert results and transaction
 | `show_reminder_test.go` | No user row (only `GetUser` called), no reminder, on, off; never writes. |
 | `disable_reminder_test.go` | No user row (`DisableDailyReminder` never called, no row created), no reminder, found: turned off with its time and zone kept. |
 | `generate_daily_test.go`, `dispatch_reminders_test.go` | The two job use cases: see `jobs.md`, "Testing". The fakes `InsertDailyScramble`, `ActiveDailyReminders` (`badReminders`), `MarkReminderSent` (`markErr`, and `onMark`, which runs first so a test can cancel the check mid-mark) and `fakeNotifier` are in `mock_test.go`; `racingStore` (a read that misses a challenge stored meanwhile) in `generate_daily_test.go`. |
+| `enable_level_roles_test.go`, `disable_level_roles_test.go`, `sync_level_roles_test.go` | See `level-roles.md`, "Testing". The fakes `fakeLevelRoleRepo`, `fakeLevelRoleManager` and `fakeMemberRoles` (several servers, with failures and delays) are in `mock_test.go`. |
 | `usecase_test.go` | The import guard. |

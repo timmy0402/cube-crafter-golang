@@ -34,7 +34,7 @@ Reference behaviour, in the Python bot at `..\cube-crafter`:
 | `app/domain/solve/bests.go` | `PersonalBests`, `BestsFrom`, `bestAverage`. |
 | `app/domain/civil/civil.go` | `Date`, `DateOf`, `String`, `IsZero`, `Compare`, `Before`. Package doc. |
 | `app/domain/challenge/challenge.go` | `Puzzle` (3x3), `DateFor`, `Daily`, `Entry`, `Standing`, `Rank`, `ErrAlreadyEntered`. Package doc. |
-| `app/domain/level/level.go` | `Puzzle` (3x3), `Level`, the `barriers`, `Of`, `Next`, `Gap`. Package doc. |
+| `app/domain/level/level.go` | `Puzzle` (3x3), `Level`, the `barriers`, `All`, `Of`, `Next`, `BestOf`, `Gap`. Package doc. |
 | `app/domain/reminder/reminder.go` | `Schedule`, `ParseSchedule`, `Time`, `Timezone`, `Equal`, `LocalDate`, `IsDue`, `Reminder`, `Active`, `ErrInvalidTime`, `ErrInvalidTimezone`. Package doc. |
 | `app/domain/user/user.go` | `User`. Package doc. No logic, so no test file. |
 
@@ -170,6 +170,8 @@ What cubers call "being sub-20": averaging under 20 seconds. Added on 2026-12-28
 - **The barriers:** 60, 45, 30, 25, 20, 15, 12, 10, 9, 8, 7, 6, 5. To change them, edit the `barriers` array, slowest first; nothing else lists them.
 - **`Of(ao12)`** is the fastest barrier `ao12` is **under**: exactly 20.00 is sub-25, 19.99 is sub-20. Nil, or 60 seconds and over, is no level.
 - **`Next()`** is the level to aim for: 60 from no level, and `ok == false` from 5.
+- **`All()`** is every level, slowest first: the roles `/level_roles on` creates.
+- **`BestOf(levels)`** is the fastest of some levels that someone has reached: their own if it is there, otherwise the closest slower one. It chooses the role in a server where an admin deleted some (`level-roles.md`).
 - **`Gap(ao12)`** is how much faster the Ao12 has to be to reach a level, counted to the last centisecond under the barrier. From 21.32 to sub-20 it is 1.33, not 1.32, so on the barrier itself it is 0.01 and never 0.
 
 ## `reminder`
@@ -242,7 +244,7 @@ No database, no network, no `TEST_DATABASE_URL`.
 | `solve/mock_test.go` | Helpers only: `secs` (seconds to whole centiseconds without float error), `done`, `plus2At`, `dnf`, `times`, `show`. |
 | `civil/civil_test.go` | `DateOf` in UTC and in New York; `String` padding; `Compare`/`Before` by year, then month, then day; zero before every date; `IsZero`. |
 | `challenge/challenge_test.go` | `DateFor` on both sides of UTC midnight, west and east of UTC; `Puzzle` is 3x3; `Rank`: effective time with a +2, DNFs last by stopped time, stable ties, a nil slice. |
-| `level/level_test.go` | `Of` on both sides of a barrier, over a minute, faster than every barrier, no Ao12; `Next` from no level and from the last; `Gap`, checked by taking it off the Ao12: that reaches the level, a centisecond less doesn't. |
+| `level/level_test.go` | `Of` on both sides of a barrier, over a minute, faster than every barrier, no Ao12; `Next` from no level and from the last; `All`, a copy; `BestOf` with levels missing, only faster ones, none, and no level yet; `Gap`, checked by taking it off the Ao12: that reaches the level, a centisecond less doesn't. |
 | `reminder/reminder_test.go` | `ParseSchedule`: boundaries, spaces, every bad time shape, unknown, empty, `Local` and path-like zones, the time checked first. `IsDue`: before, at and after the time; a late check; sent today; sent after today; 23:59 west of UTC; a new local day east of UTC; a DST skip; the zero schedule. `TestIsDueFallBack` walks through the repeated hour on 2026-11-01. `LocalDate`; the zero schedule's empty `Time`. `TestEqual`: schedules loaded twice, a different minute or zone, zero against zero, zero against midnight UTC. |
 
 Test files that load zones import `time/tzdata`.
