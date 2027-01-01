@@ -51,20 +51,42 @@ type Standing struct {
 }
 
 // Rank sorts standings into leaderboard order: finished attempts first, fastest
-// effective time (with any +2) first, then DNFs by their stopped time. Ties keep
-// their order.
+// effective time (with any +2) first, then DNFs by their stopped time. Equal
+// results are listed by username, so the order is the same every time; Places
+// gives them the same place.
 func Rank(standings []Standing) {
 	slices.SortStableFunc(standings, func(a, b Standing) int {
-		ta, finishedA := a.Attempt.Effective()
-		tb, finishedB := b.Attempt.Effective()
-		switch {
-		case finishedA && finishedB:
-			return cmp.Compare(ta, tb)
-		case finishedA:
-			return -1
-		case finishedB:
-			return 1
-		}
-		return cmp.Compare(a.Attempt.Raw, b.Attempt.Raw)
+		return cmp.Or(compareResults(a.Attempt, b.Attempt), cmp.Compare(a.Username, b.Username))
 	})
+}
+
+// Places returns the place of each standing in a list that Rank has sorted.
+// Equal results share a place, and the next one counts everyone ahead of it:
+// 1, 1, 3.
+func Places(ranked []Standing) []int {
+	places := make([]int, len(ranked))
+	for i := range ranked {
+		if i > 0 && compareResults(ranked[i-1].Attempt, ranked[i].Attempt) == 0 {
+			places[i] = places[i-1]
+		} else {
+			places[i] = i + 1
+		}
+	}
+	return places
+}
+
+// compareResults compares two attempts as a leaderboard ranks them: negative
+// when a is ahead of b, 0 when they are equal.
+func compareResults(a, b solve.Attempt) int {
+	ta, finishedA := a.Effective()
+	tb, finishedB := b.Effective()
+	switch {
+	case finishedA && finishedB:
+		return cmp.Compare(ta, tb)
+	case finishedA:
+		return -1
+	case finishedB:
+		return 1
+	}
+	return cmp.Compare(a.Raw, b.Raw)
 }

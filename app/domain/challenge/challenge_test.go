@@ -1,6 +1,7 @@
 package challenge
 
 import (
+	"slices"
 	"testing"
 	"time"
 	_ "time/tzdata" // the zone database, so the test doesn't depend on the machine's
@@ -48,11 +49,11 @@ func TestRank(t *testing.T) {
 	cs := func(n int) time.Duration { return time.Duration(n) * solve.Centisecond }
 	standings := []Standing{
 		{Username: "dee", Attempt: solve.Attempt{Raw: cs(900), Penalty: solve.PenaltyDNF}},
-		{Username: "bob", Attempt: solve.Attempt{Raw: cs(1200)}},
+		{Username: "fay", Attempt: solve.Attempt{Raw: cs(1200)}},                             // ties with bob, listed second by name
 		{Username: "cat", Attempt: solve.Attempt{Raw: cs(950), Penalty: solve.PenaltyPlus2}}, // counts as 11.50
 		{Username: "amy", Attempt: solve.Attempt{Raw: cs(1100)}},
 		{Username: "eve", Attempt: solve.Attempt{Raw: cs(800), Penalty: solve.PenaltyDNF}},
-		{Username: "fay", Attempt: solve.Attempt{Raw: cs(1200)}}, // ties with bob, stays after him
+		{Username: "bob", Attempt: solve.Attempt{Raw: cs(1200)}},
 	}
 	Rank(standings)
 
@@ -68,4 +69,34 @@ func TestRank(t *testing.T) {
 	}
 
 	Rank(nil) // must not panic
+}
+
+// Equal results share a place, and the next place counts everyone ahead.
+func TestPlaces(t *testing.T) {
+	cs := func(n int) time.Duration { return time.Duration(n) * solve.Centisecond }
+	clean := func(n int) Standing { return Standing{Attempt: solve.Attempt{Raw: cs(n)}} }
+	plus2 := func(n int) Standing {
+		return Standing{Attempt: solve.Attempt{Raw: cs(n), Penalty: solve.PenaltyPlus2}}
+	}
+	dnf := func(n int) Standing {
+		return Standing{Attempt: solve.Attempt{Raw: cs(n), Penalty: solve.PenaltyDNF}}
+	}
+	tests := []struct {
+		name   string
+		ranked []Standing
+		want   []int
+	}{
+		{"nobody", nil, []int{}},
+		{"no ties", []Standing{clean(1000), clean(1001), clean(1002)}, []int{1, 2, 3}},
+		{"a tie for first", []Standing{clean(1000), clean(1000), clean(1100)}, []int{1, 1, 3}},
+		{"three tied in the middle", []Standing{clean(900), clean(1000), clean(1000), clean(1000), clean(1100)}, []int{1, 2, 2, 2, 5}},
+		{"a +2 ties by the time that counts", []Standing{clean(1100), plus2(900)}, []int{1, 1}},
+		{"a DNF never ties a finished time", []Standing{clean(1000), dnf(1000)}, []int{1, 2}},
+		{"DNFs tie by their stopped time", []Standing{clean(1000), dnf(900), dnf(900), dnf(950)}, []int{1, 2, 2, 4}},
+	}
+	for _, tt := range tests {
+		if got := Places(tt.ranked); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: Places = %v, want %v", tt.name, got, tt.want)
+		}
+	}
 }
