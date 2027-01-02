@@ -189,6 +189,7 @@ func (h timerHandlers) confirm(ctx context.Context, in *discord.Interaction) (*d
 		NewSingle: res.New.Single,
 		NewAo5:    res.New.Ao5,
 		NewAo12:   res.New.Ao12,
+		NewLevel:  res.NewLevel,
 		Ao5:       res.Ao5,
 		Ao12:      res.Ao12,
 	}), noComponents()), nil

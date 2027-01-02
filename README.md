@@ -19,6 +19,7 @@
 - **WCA Averages:** Automatically calculates **Average of 5 (Ao5)** and **Average of 12 (Ao12)** according to WCA standards (removing best/worst solves).
 - **Per-Puzzle Tracking:** Keeps your history organized by puzzle type. Full solve history is retained; `/time` shows your 15 most recent solves.
 - **Personal Bests:** See your best single, Ao5 and Ao12 for each puzzle.
+- **3x3 Levels:** Your best Ao12 gives you a level, such as sub-30 or sub-20. See how far the next one is, and compare levels on the leaderboard.
 - **Algorithm Library:** Access OLL and PLL algorithm guides with visual aids.
 - **Algorithm Trainer:** Practice PLL, OLL and F2L cases with scrambles that lead to them.
 - **Solver and Solution Checker:** Get a solution for a scramble, or check whether your own solution works.
@@ -36,7 +37,7 @@
 | `/check [puzzle] [scramble] [solution]` | Tells you whether your solution solves a scramble, for every puzzle. Only you see it. |
 | `/stopwatch [puzzle]` | Launches an interactive timer to record a new solve. |
 | `/time [puzzle]` | Displays your 15 most recent solves and current averages for a puzzle. |
-| `/personal_bests [puzzle]` | Shows your best single, Ao5 and Ao12 for a puzzle. |
+| `/personal_bests [puzzle]` | Shows your best single, Ao5 and Ao12 for a puzzle, and your level for the 3x3. |
 | `/adjust_time [timeid] [operation]` | Adds a +2 penalty to one of your solves, or marks it as DNF. `/time` shows the TimeID. |
 | `/delete_time [timeid]` | Removes a specific solve from your history using its TimeID. |
 | `/oll [group]` | View OLL algorithms with visual guides and pagination. |
@@ -46,7 +47,7 @@
 | `/reminder set` | Turns on a daily reminder DM, at the time and timezone you choose. |
 | `/reminder show` | Shows your current reminder settings. |
 | `/reminder disable` | Turns off your daily reminder. |
-| `/leaderboard` | Shows today's daily scramble ranking for the current server. |
+| `/leaderboard` | Shows today's daily scramble ranking for the current server, with each member's 3x3 level. |
 | `/invite` | Generates invite link. |
 | `/help` | Lists the available commands. |
 

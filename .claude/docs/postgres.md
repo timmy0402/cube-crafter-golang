@@ -43,7 +43,7 @@ Fixed choices:
 | `InsertDailyScramble(daily)` | `inserted bool` | `ON CONFLICT (scramble_date) DO NOTHING`: a second scramble for a day changes nothing and reports `false`. The boot backfill and the midnight job can't collide. |
 | `GetDailySolve(userID, d)` | `challenge.Entry, ok` | `Entry.Attempt.ID` stays 0 (Build Plan 14.12). |
 | `InsertDailySolve(userID, d, a)` | | A second entry for the day returns `challenge.ErrAlreadyEntered` (wrapped; use `errors.Is`). |
-| `Leaderboard(d, discordIDs)` | `[]challenge.Standing` | Today's entries joined to `users` on `discord_id = ANY($2)`: one array parameter, whatever the server's size. Unordered: sort with `challenge.Rank`. |
+| `Leaderboard(d, discordIDs)` | `[]challenge.Standing` | Today's entries joined to `users` on `discord_id = ANY($2)`: one array parameter, whatever the server's size. A `LEFT JOIN` on `user_stats` for `level.Puzzle` gives each user's best Ao12, which becomes `Standing.Level`; the table is unique on user and puzzle, so it adds no rows, and a user without one keeps their entry. Unordered: sort with `challenge.Rank`. |
 | `UpsertDailyReminder(userID, s)` | | Also sets `is_active = true` and `last_sent_date = NULL`, so a changed reminder can fire today. The zero `Schedule` fails the `reminder_time` CHECK. |
 | `GetDailyReminder(userID)` | `reminder.Reminder, ok` | On or off. Fails if the stored schedule no longer parses. |
 | `DisableDailyReminder(userID)` | `found bool` | |
@@ -93,7 +93,7 @@ Without `TEST_DATABASE_URL`, only `model_test.go` (and migratedata's transform a
 | `solve_time_test.go` | Insert and get back with the +2 outside `raw_cs`; `now()` for a zero `At`; the zero `Puzzle` refused; newest first with a `solve_at` tie broken by `time_id`, the limit, other users and puzzles excluded; update; delete; both fail on a missing solve. |
 | `user_stat_test.go` | No row is no bests; upsert, then a second upsert that clears a best; one row per user and puzzle. |
 | `daily_scramble_test.go` | Get, insert, a second insert for the day changes nothing. |
-| `daily_solve_test.go` | Get and insert; another day is separate; a second entry is `ErrAlreadyEntered` and the transaction stays usable; the leaderboard over 3,000 member IDs, with another day and a non-member excluded, sorted by `Rank`. |
+| `daily_solve_test.go` | Get and insert; another day is separate; a second entry is `ErrAlreadyEntered` and the transaction stays usable; the leaderboard over 3,000 member IDs, with another day and a non-member excluded, sorted by `Rank`; the level from the 3x3 Ao12 only, and none for a user with no stats or only 4x4 ones. |
 | `daily_reminder_test.go` | The documented reminder rules: new reminder never sent (NULL), `MarkReminderSent` stores that very date (checked as text), disable, upsert again re-activates and clears `last_sent_date`; the zero `Schedule` refused; disable with none; `ActiveDailyReminders` leaves out a disabled one and reports a bad zone. |
 | `sqlclient_test.go` | `WithTx` rollback, commit and savepoint; the same through `TxManager`. |
 | `command_test.go` | `LogCommand` counts per month. |

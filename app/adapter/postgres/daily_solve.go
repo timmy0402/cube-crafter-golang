@@ -8,6 +8,7 @@ import (
 
 	"cubecrafter/app/domain/challenge"
 	"cubecrafter/app/domain/civil"
+	"cubecrafter/app/domain/level"
 	"cubecrafter/app/domain/solve"
 )
 
@@ -59,21 +60,24 @@ func (c *Client) InsertDailySolve(ctx context.Context, userID int64, d civil.Dat
 
 // standingRow is one row of the leaderboard query.
 type standingRow struct {
-	Username string `db:"username"`
-	RawCS    int    `db:"raw_cs"`
-	Penalty  string `db:"penalty"`
+	Username   string `db:"username"`
+	RawCS      int    `db:"raw_cs"`
+	Penalty    string `db:"penalty"`
+	BestAo12CS *int   `db:"best_ao12_cs"` // for level.Puzzle; NULL without one
 }
 
 // Leaderboard returns the entries for day d of the users with these Discord
 // IDs, in no particular order: challenge.Rank sorts them. The IDs go as one
-// array parameter, so a server's size doesn't change the query.
+// array parameter, so a server's size doesn't change the query. Each standing
+// has the user's level, from the best Ao12 stored for level.Puzzle.
 func (c *Client) Leaderboard(ctx context.Context, d civil.Date, discordIDs []int64) ([]challenge.Standing, error) {
 	query := `
-		SELECT u.username, s.raw_cs, s.penalty
+		SELECT u.username, s.raw_cs, s.penalty, st.best_ao12_cs
 		FROM daily_solves s
 		JOIN users u ON u.user_id = s.user_id
+		LEFT JOIN user_stats st ON st.user_id = s.user_id AND st.puzzle_type = $3
 		WHERE s.solve_date = $1 AND u.discord_id = ANY($2)`
-	rows, err := c.db.Query(ctx, query, toPGDate(d), discordIDs)
+	rows, err := c.db.Query(ctx, query, toPGDate(d), discordIDs, level.Puzzle.Key())
 	if err != nil {
 		return nil, fmt.Errorf("postgres: leaderboard %s: %w", d, err)
 	}
@@ -87,7 +91,7 @@ func (c *Client) Leaderboard(ctx context.Context, d civil.Date, discordIDs []int
 		if err != nil {
 			return nil, fmt.Errorf("postgres: leaderboard %s: %s's entry: %w", d, r.Username, err)
 		}
-		standings[i] = challenge.Standing{Username: r.Username, Attempt: a}
+		standings[i] = challenge.Standing{Username: r.Username, Attempt: a, Level: level.Of(fromNullCS(r.BestAo12CS))}
 	}
 	return standings, nil
 }

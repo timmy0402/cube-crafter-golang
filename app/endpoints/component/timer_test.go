@@ -186,12 +186,13 @@ func TestTimerPath(t *testing.T) {
 	})
 }
 
-// A solve with new bests shows a line for each, in gold, and both averages.
+// A solve with new bests shows a line for each and for the new level, in gold,
+// and both averages.
 func TestTimerConfirmNewBests(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		timers := session.NewStore(session.IdleTimeout, nil)
 		ao5, ao12 := solve.Mean{Duration: 9 * time.Second}, solve.Mean{DNF: true}
-		rec := &fakeRecordSolve{res: usecase.RecordSolveResult{New: usecase.NewBests{Single: true, Ao5: true, Ao12: true}, Ao5: &ao5, Ao12: &ao12}}
+		rec := &fakeRecordSolve{res: usecase.RecordSolveResult{New: usecase.NewBests{Single: true, Ao5: true, Ao12: true}, NewLevel: 20, Ao5: &ao5, Ao12: &ao12}}
 		h := newHarness(t, Deps{Timers: timers, RecordSolve: rec})
 		tm := newTestTimer(timers, civil.Date{})
 		id := func(action string) string { return timerCustomID(tm.ID, action) }
@@ -201,7 +202,7 @@ func TestTimerConfirmNewBests(t *testing.T) {
 		h.click(id(timerPlus2), ownerID, "t3")
 
 		e := h.click(id(timerConfirm), ownerID, "t4").edits[0].msg.Embeds[0]
-		wantDesc := "**cuber's 3x3** time is: **10.00s (+2)**\n\n✨ **New Personal Best Single!**\n🎉 **New Personal Best Ao5!**\n🎊 **New Personal Best Ao12!**\n"
+		wantDesc := "**cuber's 3x3** time is: **10.00s (+2)**\n\n✨ **New Personal Best Single!**\n🎉 **New Personal Best Ao5!**\n🎊 **New Personal Best Ao12!**\n🏆 **You're now sub-20!**\n"
 		if e.Description != wantDesc || e.Color != embed.ColorGold {
 			t.Errorf("embed = %q %#x, want %q gold", e.Description, e.Color, wantDesc)
 		}

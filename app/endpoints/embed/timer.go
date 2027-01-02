@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"cubecrafter/app/adapter/discord"
+	"cubecrafter/app/domain/level"
 	"cubecrafter/app/domain/puzzle"
 	"cubecrafter/app/domain/solve"
 )
@@ -70,13 +71,15 @@ type CompletedSolve struct {
 	Attempt  solve.Attempt
 	// The personal bests the solve set.
 	NewSingle, NewAo5, NewAo12 bool
+	// NewLevel is the level the solve reached; no level when it reached none.
+	NewLevel level.Level
 	// The current averages, this solve included; nil when there are too few
 	// solves.
 	Ao5, Ao12 *solve.Mean
 }
 
 // SolveCompleted is the timer once its solve is saved: gold with a line for
-// each new personal best, green without.
+// each new personal best and for a new level, green without.
 func SolveCompleted(c CompletedSolve) discord.EmbedRequest {
 	var news []string
 	if c.NewSingle {
@@ -87,6 +90,9 @@ func SolveCompleted(c CompletedSolve) discord.EmbedRequest {
 	}
 	if c.NewAo12 {
 		news = append(news, "🎊 **New Personal Best Ao12!**")
+	}
+	if c.NewLevel != 0 {
+		news = append(news, "🏆 **You're now "+levelGoal(c.NewLevel)+"!**")
 	}
 	desc := fmt.Sprintf("**%s's %s** time is: **%s**\n", c.Username, c.Puzzle.Key(), completedTime(c.Attempt))
 	color := ColorGreen

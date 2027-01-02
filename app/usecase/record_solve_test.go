@@ -7,6 +7,7 @@ import (
 
 	"cubecrafter/app/domain/challenge"
 	"cubecrafter/app/domain/civil"
+	"cubecrafter/app/domain/level"
 	"cubecrafter/app/domain/puzzle"
 	"cubecrafter/app/domain/solve"
 )
@@ -112,6 +113,47 @@ func TestRecordSolveNewBests(t *testing.T) {
 			}
 			if tx.count != 1 || s.calls[0] != "EnsureUser" {
 				t.Errorf("%d transactions, calls %v; want 1, EnsureUser first", tx.count, s.calls)
+			}
+		})
+	}
+}
+
+func TestRecordSolveNewLevel(t *testing.T) {
+	times := func(n int, s float64) []timed { return slices.Repeat([]timed{done(s)}, n) }
+	tests := []struct {
+		name    string
+		puzzle  puzzle.Puzzle
+		prior   []timed // oldest first
+		solve   timed
+		newAo12 bool
+		want    level.Level
+	}{
+		{"no Ao12 yet", puzzle.Cube3, times(5, 10), done(10), false, 0},
+		{"the first Ao12", puzzle.Cube3, times(11, 13), done(13), true, 15},
+		{"a first Ao12 on a barrier isn't under it", puzzle.Cube3, times(11, 20), done(20), true, 25},
+		{"a first Ao12 over a minute", puzzle.Cube3, times(11, 70), done(70), true, 0},
+		// Best Ao12 before: 20.11. Now one 22 and eleven 19.9 → 19.90.
+		{"the next level", puzzle.Cube3, append(times(2, 22), times(10, 19.9)...), done(19.9), true, 20},
+		// Best Ao12 before: 20.32. Now two 22 and ten 19.9 → 20.11.
+		{"a new Ao12 in the same level", puzzle.Cube3, append(times(3, 22), times(9, 19.9)...), done(19.9), true, 0},
+		{"no new Ao12", puzzle.Cube3, times(12, 10), done(15), false, 0},
+		{"a puzzle without levels", puzzle.Cube3OH, times(11, 13), done(13), true, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newFakeStore()
+			u := s.addUser(500, "cuber")
+			for _, p := range tt.prior {
+				s.addSolve(u.ID, tt.puzzle, p.secs, p.penalty)
+			}
+			s.stats[statKey{u.ID, tt.puzzle}] = solve.BestsFrom(s.history(u.ID, tt.puzzle))
+
+			got, err := NewRecordSolve(&fakeTx{store: s}).Execute(t.Context(), RecordSolveInput{DiscordID: 500, Username: "cuber", Puzzle: tt.puzzle, Attempt: tt.solve.attempt(t)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.New.Ao12 != tt.newAo12 || got.NewLevel != tt.want {
+				t.Errorf("new Ao12 %v, new level %d; want %v, %d", got.New.Ao12, got.NewLevel, tt.newAo12, tt.want)
 			}
 		})
 	}
