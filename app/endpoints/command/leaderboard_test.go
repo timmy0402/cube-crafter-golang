@@ -22,7 +22,7 @@ func TestLeaderboard(t *testing.T) {
 	rr.wantCalls(t, "callback 5", "edit")
 	msg := rr.onlyEdit(t)
 	e := wantEmbed(t, &msg)
-	if e.Title != "Cube Club's Daily Leaderboard" || !strings.HasSuffix(e.Description, "\n1. amy · **11.00s**") {
+	if e.Title != "Cube Club's Daily Leaderboard" || !strings.HasSuffix(e.Description, "\n1\\. amy · **11.00s**") {
 		t.Errorf("embed = %+v, want Cube Club's leaderboard with amy's 11.00s", e)
 	}
 	if uc.gotGuild != testGuildID {
