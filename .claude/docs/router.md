@@ -322,7 +322,7 @@ A user's 3x3 level comes from their best Ao12 (`domain.md`, `level`). Only the b
 - **The timer**, when a solve reaches a new level (`timer.md`).
 - **`/leaderboard`**, after the name: `1. amy · Sub-20 · **11.00s**`. Each member has one line in the embed's description. Members with equal results share a place, 1, 1, 3 (`challenge.Places`), and are listed by username. The line is sent as `1\. amy`: users report that Discord numbers a Markdown list itself, whatever numbers were typed (no official page says so), which would turn 1, 1, 3 into 1, 2, 3. Until this change names and times were two inline fields, which line up only while no line wraps: with a level added, a long name could wrap and leave every time below it next to the wrong member. If any line shown has a level, a footer says where levels come from. The description holds 4,096 characters, roughly 110 members, and then "…and N more".
 
-Not checked live yet.
+**Checked live on the test bot on 2027-01-01**, everything as expected, with no warning or error: no level without an Ao12, a first level, the next one, and back down after `/delete_time`; no Level field for 3x3 one-handed; and two tied members both on "1.", with no backslash shown. What Discord does without the backslash wasn't tried. Only the unit tests cover the place after a tie (1, 1, 3), the 4,096-character limit and the wording in `/help`.
 
 ## Server members (`/leaderboard`)
 
