@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata" // zone rules for reminders, used when the image has no zone files
@@ -23,6 +24,7 @@ import (
 	"cubecrafter/app/endpoints/component"
 	"cubecrafter/app/endpoints/event"
 	"cubecrafter/app/endpoints/job"
+	"cubecrafter/app/endpoints/levelrole"
 	"cubecrafter/app/endpoints/session"
 	platformconfig "cubecrafter/app/platform/config"
 	"cubecrafter/app/platform/scheduler"
@@ -119,23 +121,34 @@ func run(logger *slog.Logger) error {
 	// Timers live only in memory: a restart loses them.
 	timers := session.NewStore(session.IdleTimeout, component.TimerExpired(discordService, logger))
 	trainerCases := usecase.NewGetTrainerCase(scrambles)
+	// Level roles. gw is set before the gateway connects, and so before any
+	// command can ask for the bot's user ID.
+	var gw *gateway.Manager
+	roleManager := levelrole.Manager{Service: discordService, BotID: func() int64 { return gw.UserID() }}
+	var roleSetup sync.Mutex
+	syncRoles := usecase.NewSyncLevelRoles(db, discordService, roleManager, usecase.ClockFunc(time.Now))
+	context.AfterFunc(ctx, syncRoles.Stop)
+	levelRoles := levelrole.NewCheck(syncRoles, logger)
 	commands := command.All(command.Deps{
-		AppID:           appID,
-		SolveHistory:    usecase.NewSolveHistory(db, db),
-		PersonalBests:   usecase.NewShowPersonalBests(db, db),
-		DeleteSolve:     usecase.NewDeleteSolve(txm),
-		AdjustSolve:     usecase.NewAdjustSolve(txm),
-		GetScramble:     usecase.NewGetScramble(scrambles),
-		GetSessions:     usecase.NewGetSessions(scrambles),
-		SolveScramble:   usecase.NewSolveScramble(scrambles),
-		CheckSolution:   usecase.NewCheckSolution(scrambles),
-		Leaderboard:     usecase.NewLeaderboard(members, db, usecase.ClockFunc(time.Now)),
-		StartDaily:      usecase.NewStartDaily(db, db, db, usecase.ClockFunc(time.Now)),
-		GetTrainerCase:  trainerCases,
-		ShowReminder:    usecase.NewShowReminder(db, db),
-		DisableReminder: usecase.NewDisableReminder(db, db),
-		Timers:          timers,
-		Algorithms:      algorithms,
+		AppID:             appID,
+		SolveHistory:      usecase.NewSolveHistory(db, db),
+		PersonalBests:     usecase.NewShowPersonalBests(db, db),
+		DeleteSolve:       usecase.NewDeleteSolve(txm),
+		AdjustSolve:       usecase.NewAdjustSolve(txm),
+		GetScramble:       usecase.NewGetScramble(scrambles),
+		GetSessions:       usecase.NewGetSessions(scrambles),
+		SolveScramble:     usecase.NewSolveScramble(scrambles),
+		CheckSolution:     usecase.NewCheckSolution(scrambles),
+		Leaderboard:       usecase.NewLeaderboard(members, db, usecase.ClockFunc(time.Now)),
+		StartDaily:        usecase.NewStartDaily(db, db, db, usecase.ClockFunc(time.Now)),
+		GetTrainerCase:    trainerCases,
+		ShowReminder:      usecase.NewShowReminder(db, db),
+		DisableReminder:   usecase.NewDisableReminder(db, db),
+		EnableLevelRoles:  usecase.NewEnableLevelRoles(db, roleManager, &roleSetup, syncRoles.Resume),
+		DisableLevelRoles: usecase.NewDisableLevelRoles(db, roleManager, &roleSetup),
+		LevelRoles:        levelRoles,
+		Timers:            timers,
+		Algorithms:        algorithms,
 	})
 	definitions := command.Definitions(commands)
 	if err := discordService.RegisterCommands(ctx, appID, devGuildID, definitions); err != nil {
@@ -157,6 +170,7 @@ func run(logger *slog.Logger) error {
 	for _, rt := range component.All(component.Deps{
 		Timers:         timers,
 		RecordSolve:    usecase.NewRecordSolve(txm),
+		LevelRoles:     levelRoles,
 		SetReminder:    usecase.NewSetReminder(txm),
 		GetTrainerCase: trainerCases,
 		Algorithms:     algorithms,
@@ -176,7 +190,7 @@ func run(logger *slog.Logger) error {
 		Handler:       router.HandleEvent,
 		ShutdownGrace: shutdownGrace,
 	}
-	gw := gateway.NewManager(options)
+	gw = gateway.NewManager(options)
 	router.OnGuildJoin(event.Welcome(discordService, gw, logger))
 
 	// The jobs start once every shard is READY, and stop at shutdown, or when

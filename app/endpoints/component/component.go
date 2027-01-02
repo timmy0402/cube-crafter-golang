@@ -11,6 +11,7 @@ import (
 	"cubecrafter/app/catalog"
 	"cubecrafter/app/domain/reminder"
 	"cubecrafter/app/endpoints"
+	"cubecrafter/app/endpoints/levelrole"
 	"cubecrafter/app/endpoints/session"
 	"cubecrafter/app/usecase"
 )
@@ -26,6 +27,8 @@ type Route struct {
 type Deps struct {
 	Timers      *session.Store
 	RecordSolve RecordSolve
+	// LevelRoles checks the user's level roles after a 3x3 solve is saved.
+	LevelRoles  *levelrole.Check
 	SetReminder SetReminder
 	// GetTrainerCase gives /train's Next its scramble.
 	GetTrainerCase GetTrainerCase
@@ -59,7 +62,7 @@ type MessageEditor interface {
 // All returns every component route.
 func All(deps Deps) []Route {
 	return slices.Concat(
-		timerRoutes(deps.Timers, deps.RecordSolve),
+		timerRoutes(deps.Timers, deps.RecordSolve, deps.LevelRoles),
 		reminderRoutes(deps.SetReminder),
 		algorithmRoutes(deps.Algorithms),
 		trainRoutes(deps.GetTrainerCase, deps.Algorithms),

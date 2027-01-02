@@ -245,6 +245,78 @@ func (c *Client) GetGuild(ctx context.Context, guildID int64) (*http.Response, e
 	return c.Do(req)
 }
 
+// GetGuildMember fetches one member of a guild, with their roles:
+// GET /guilds/{guild}/members/{user}. Discord returns 200 with the member.
+func (c *Client) GetGuildMember(ctx context.Context, guildID, userID int64) (*http.Response, error) {
+	u := apiURL + "/guilds/" + strconv.FormatInt(guildID, 10) + "/members/" + strconv.FormatInt(userID, 10)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	return c.Do(req)
+}
+
+// AddGuildMemberRole gives a member a role:
+// PUT /guilds/{guild}/members/{user}/roles/{role}. Discord returns 204. It
+// needs the Manage Roles permission, and a role below the bot's highest.
+func (c *Client) AddGuildMemberRole(ctx context.Context, guildID, userID, roleID int64) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, memberRoleURL(guildID, userID, roleID), nil)
+	if err != nil {
+		return nil, err
+	}
+	return c.Do(req)
+}
+
+// RemoveGuildMemberRole takes a role from a member:
+// DELETE /guilds/{guild}/members/{user}/roles/{role}. Discord returns 204. It
+// needs the same as AddGuildMemberRole.
+func (c *Client) RemoveGuildMemberRole(ctx context.Context, guildID, userID, roleID int64) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, memberRoleURL(guildID, userID, roleID), nil)
+	if err != nil {
+		return nil, err
+	}
+	return c.Do(req)
+}
+
+func memberRoleURL(guildID, userID, roleID int64) string {
+	return apiURL + "/guilds/" + strconv.FormatInt(guildID, 10) + "/members/" + strconv.FormatInt(userID, 10) +
+		"/roles/" + strconv.FormatInt(roleID, 10)
+}
+
+// ListGuildRoles lists a guild's roles: GET /guilds/{guild}/roles. Discord
+// returns 200 with the roles.
+func (c *Client) ListGuildRoles(ctx context.Context, guildID int64) (*http.Response, error) {
+	u := apiURL + "/guilds/" + strconv.FormatInt(guildID, 10) + "/roles"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	return c.Do(req)
+}
+
+// CreateGuildRole creates a role in a guild: POST /guilds/{guild}/roles.
+// Discord returns the role. It needs the Manage Roles permission.
+func (c *Client) CreateGuildRole(ctx context.Context, guildID int64, body createRoleRequest) (*http.Response, error) {
+	u := apiURL + "/guilds/" + strconv.FormatInt(guildID, 10) + "/roles"
+	req, err := newJSONRequest(ctx, http.MethodPost, u, body)
+	if err != nil {
+		return nil, err
+	}
+	return c.Do(req)
+}
+
+// DeleteGuildRole deletes a role, which also takes it from every member:
+// DELETE /guilds/{guild}/roles/{role}. Discord returns 204. It needs the
+// Manage Roles permission, and a role below the bot's highest.
+func (c *Client) DeleteGuildRole(ctx context.Context, guildID, roleID int64) (*http.Response, error) {
+	u := apiURL + "/guilds/" + strconv.FormatInt(guildID, 10) + "/roles/" + strconv.FormatInt(roleID, 10)
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	return c.Do(req)
+}
+
 // CreateDM opens the direct-message channel with a user, or returns the one
 // already open: POST /users/@me/channels. Discord returns 200 with the
 // channel.

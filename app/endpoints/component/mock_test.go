@@ -125,6 +125,21 @@ func (f *fakeRecordSolve) Execute(_ context.Context, in usecase.RecordSolveInput
 	return f.res, f.err
 }
 
+// fakeSyncLevelRoles records the checks asked for. onRun, when set, runs in
+// each.
+type fakeSyncLevelRoles struct {
+	onRun func()
+	got   []usecase.SyncLevelRolesInput
+}
+
+func (f *fakeSyncLevelRoles) Execute(_ context.Context, in usecase.SyncLevelRolesInput) (usecase.SyncLevelRolesResult, error) {
+	if f.onRun != nil {
+		f.onRun()
+	}
+	f.got = append(f.got, in)
+	return usecase.SyncLevelRolesResult{}, nil
+}
+
 // fakeGetTrainerCase answers with res and err, and records what it was asked for.
 type fakeGetTrainerCase struct {
 	res usecase.TrainerCase
@@ -164,7 +179,7 @@ func (h *harness) click(customID string, user int64, token string) sent {
 	h.router.HandleEvent(h.t.Context(), gateway.Event{Type: "INTERACTION_CREATE", Data: jsontext.Value(fmt.Sprintf(`{
 		"id": "100", "application_id": "%d", "type": 3, "token": %q,
 		"guild_id": "300", "channel_id": "400",
-		"member": {"user": {"id": "%d", "username": %q}},
+		"member": {"user": {"id": "%d", "username": %q}, "roles": ["7", "120"]},
 		"data": {"component_type": 2, "id": 1, "custom_id": %q}
 	}`, appID, token, user, ownerName, customID))})
 	return h.rr.since(m)

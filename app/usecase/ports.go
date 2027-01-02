@@ -7,6 +7,7 @@ import (
 
 	"cubecrafter/app/domain/challenge"
 	"cubecrafter/app/domain/civil"
+	"cubecrafter/app/domain/level"
 	"cubecrafter/app/domain/puzzle"
 	"cubecrafter/app/domain/reminder"
 	"cubecrafter/app/domain/solve"
@@ -65,6 +66,52 @@ type ReminderRepo interface {
 	MarkReminderSent(ctx context.Context, reminderID int64, localDay civil.Date) error
 }
 
+// LevelRoleRepo stores the roles a server gives for the 3x3 levels. A server
+// with none has level roles off.
+type LevelRoleRepo interface {
+	GetLevelRoles(ctx context.Context, guildID int64) (map[level.Level]int64, error)
+	// UpsertLevelRole replaces the role the server had for l, if any.
+	UpsertLevelRole(ctx context.Context, guildID int64, l level.Level, roleID int64) error
+	DeleteLevelRole(ctx context.Context, guildID, roleID int64) error
+
+	// GetLevelRoleState returns what the level role check needs to know about
+	// a user. It has no servers for a user with no row.
+	GetLevelRoleState(ctx context.Context, discordID int64) (LevelRoleState, error)
+	// UpsertLevelRoleMember stores the level role a user was given in a
+	// server, or, with roleID 0, that they weren't in it at that time.
+	UpsertLevelRoleMember(ctx context.Context, userID, guildID, roleID int64, at time.Time) error
+	// MarkLevelRoleMemberUnfinished stores that the user's roles in a server
+	// are about to change. UpsertLevelRoleMember and DeleteLevelRoleMember end
+	// that.
+	MarkLevelRoleMemberUnfinished(ctx context.Context, userID, guildID int64, at time.Time) error
+	DeleteLevelRoleMember(ctx context.Context, userID, guildID int64) error
+	// DeleteLevelRoleMembers forgets every user of a server.
+	DeleteLevelRoleMembers(ctx context.Context, guildID int64) error
+}
+
+// LevelRoleState is a user's best Ao12 of the puzzle with levels, nil if not
+// set yet, and every server with level roles on.
+type LevelRoleState struct {
+	UserID  int64
+	Ao12    *time.Duration
+	Servers []LevelRoleServer
+}
+
+// LevelRoleServer is a server with level roles on, and what is stored about a
+// user there.
+type LevelRoleServer struct {
+	GuildID int64
+	Roles   map[level.Level]int64
+	// Given is the level role the user was last given there: 0 for none.
+	Given int64
+	// Checked is when that was, or when they weren't in the server if Given is
+	// 0. It is zero for a user never checked there.
+	Checked time.Time
+	// Unfinished means that a change of their roles was begun there and its
+	// outcome never stored, so they may have other level roles than Given.
+	Unfinished bool
+}
+
 // Store is every repository. A transaction hands its callback one.
 type Store interface {
 	UserRepo
@@ -72,6 +119,7 @@ type Store interface {
 	StatsRepo
 	ChallengeRepo
 	ReminderRepo
+	LevelRoleRepo
 }
 
 // TxManager runs fn in a transaction: every Store method called on tx runs in
@@ -186,6 +234,68 @@ type Notifier interface {
 	// limit.
 	RemindDaily(ctx context.Context, discordID int64) error
 }
+
+// GuildRoles is a server's roles, as the bot sees them.
+type GuildRoles struct {
+	// CanManage is whether the bot may create, delete and give roles.
+	CanManage bool
+	// Below holds every role by its ID: true for one below the bot's highest
+	// role. Discord lets the bot give or delete no other.
+	Below map[int64]bool
+}
+
+// GuildRoleSource gives a server's roles.
+type GuildRoleSource interface {
+	GuildRoles(ctx context.Context, guildID int64) (GuildRoles, error)
+}
+
+// LevelRoleManager changes a server's roles. Its errors wrap
+// ErrMissingPermission, ErrUnknownRole or ErrTooManyRoles when Discord gives
+// that as the reason.
+type LevelRoleManager interface {
+	GuildRoleSource
+	// CreateLevelRole creates the role for l, which grants no permissions, and
+	// returns its ID.
+	CreateLevelRole(ctx context.Context, guildID int64, l level.Level) (roleID int64, err error)
+	// DeleteRole deletes a role, which also takes it from its members.
+	DeleteRole(ctx context.Context, guildID, roleID int64) error
+}
+
+// GuildMember is a member of a server.
+type GuildMember struct {
+	RoleIDs []int64 // without @everyone
+	// Pending means that they haven't accepted the server's rules yet, in a
+	// server that asks for it (Membership Screening).
+	Pending bool
+}
+
+// MemberRoleManager reads one member of a server and changes their roles. Its
+// errors wrap ErrUnknownMember for a user who isn't in the server,
+// ErrUnknownGuild for a server the bot isn't in, ErrRateLimited, and
+// ErrMissingPermission or ErrUnknownRole, when Discord gives that as the
+// reason.
+type MemberRoleManager interface {
+	GuildMember(ctx context.Context, guildID, discordID int64) (GuildMember, error)
+	AddMemberRole(ctx context.Context, guildID, discordID, roleID int64) error
+	RemoveMemberRole(ctx context.Context, guildID, discordID, roleID int64) error
+}
+
+var (
+	// ErrMissingPermission means that the bot may not do that in the server:
+	// it lacks the permission, or the role isn't below its own.
+	ErrMissingPermission = errors.New("usecase: the bot lacks the permission")
+	// ErrUnknownRole means that the server has no such role, as after an admin
+	// deleted it.
+	ErrUnknownRole = errors.New("usecase: unknown role")
+	// ErrUnknownMember means that the user isn't in the server.
+	ErrUnknownMember = errors.New("usecase: not a member of the server")
+	// ErrUnknownGuild means that Discord doesn't show the bot this server, as
+	// after the bot was removed from it.
+	ErrUnknownGuild = errors.New("usecase: unknown server")
+	// ErrTooManyRoles means that the server has as many roles as Discord
+	// allows.
+	ErrTooManyRoles = errors.New("usecase: the server can't have more roles")
+)
 
 // Clock tells the time. The daily challenge's "today" comes from it, so a test
 // can choose the day.

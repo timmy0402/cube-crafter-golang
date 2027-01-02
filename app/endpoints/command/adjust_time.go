@@ -9,6 +9,7 @@ import (
 	"cubecrafter/app/adapter/discord"
 	"cubecrafter/app/domain/solve"
 	"cubecrafter/app/endpoints/embed"
+	"cubecrafter/app/endpoints/levelrole"
 	"cubecrafter/app/usecase"
 )
 
@@ -25,8 +26,8 @@ var adjustChoices = []adjustChoice{
 }
 
 // adjustTime is /adjust_time: adds a +2 to one of the user's solves, or marks
-// it as a DNF, by the ID /time shows.
-func adjustTime(uc AdjustSolve) Command {
+// it as a DNF, by the ID /time shows. The user's level may drop with it.
+func adjustTime(uc AdjustSolve, levelRoles *levelrole.Check) Command {
 	choices := make([]discord.OptionChoiceRequest, len(adjustChoices))
 	for i, o := range adjustChoices {
 		choices[i] = discord.OptionChoiceRequest{Name: o.label, Value: o.value}
@@ -74,6 +75,7 @@ func adjustTime(uc AdjustSolve) Command {
 			case err != nil:
 				return nil, err
 			}
+			levelRoles.AfterReply(ctx, in)
 			return textReply(embed.Adjusted(id, res.Before, res.After)), nil
 		},
 	}

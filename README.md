@@ -20,6 +20,7 @@
 - **Per-Puzzle Tracking:** Keeps your history organized by puzzle type. Full solve history is retained; `/time` shows your 15 most recent solves.
 - **Personal Bests:** See your best single, Ao5 and Ao12 for each puzzle.
 - **3x3 Levels:** Your best Ao12 gives you a level, such as sub-30 or sub-20. See how far the next one is, and compare levels on the leaderboard.
+- **Level Roles:** Server admins can give members a role for their 3x3 level. It changes by itself when a member gets faster.
 - **Algorithm Library:** Access OLL and PLL algorithm guides with visual aids.
 - **Algorithm Trainer:** Practice PLL, OLL and F2L cases with scrambles that lead to them.
 - **Solver and Solution Checker:** Get a solution for a scramble, or check whether your own solution works.
@@ -48,6 +49,8 @@
 | `/reminder show` | Shows your current reminder settings. |
 | `/reminder disable` | Turns off your daily reminder. |
 | `/leaderboard` | Shows today's daily scramble ranking for the current server, with each member's 3x3 level. |
+| `/level_roles on` | For server admins: creates a role for each 3x3 level, and gives members theirs as they solve. The bot needs the Manage Roles permission. |
+| `/level_roles off` | For server admins: stops giving level roles and deletes them. |
 | `/invite` | Generates invite link. |
 | `/help` | Lists the available commands. |
 

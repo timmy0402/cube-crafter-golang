@@ -19,7 +19,7 @@ func TestDeleteTimeDefinition(t *testing.T) {
 
 func TestDeleteTime(t *testing.T) {
 	uc := &fakeDeleteSolve{}
-	msg := run(t, deleteTime(uc), commandIn("delete_time", intOpt("timeid", 42)))
+	msg := run(t, deleteTime(uc, nil), commandIn("delete_time", intOpt("timeid", 42)))
 
 	wantText(t, msg, "Successfully deleted record `42`.", false)
 	want := usecase.DeleteSolveInput{DiscordID: testUserID, Username: testUsername, TimeID: 42}
@@ -39,19 +39,19 @@ func TestDeleteTimeRefused(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.err.Error(), func(t *testing.T) {
-			msg := run(t, deleteTime(&fakeDeleteSolve{err: tt.err}), commandIn("delete_time", intOpt("timeid", 42)))
+			msg := run(t, deleteTime(&fakeDeleteSolve{err: tt.err}, nil), commandIn("delete_time", intOpt("timeid", 42)))
 			wantText(t, msg, tt.want, true)
 		})
 	}
 }
 
 func TestDeleteTimeErrors(t *testing.T) {
-	c := deleteTime(&fakeDeleteSolve{err: errors.New("db down")})
+	c := deleteTime(&fakeDeleteSolve{err: errors.New("db down")}, nil)
 	if _, err := c.Handler(t.Context(), commandIn("delete_time", intOpt("timeid", 42))); err == nil {
 		t.Error("use case error: handler returned nil, want the error")
 	}
 	uc := &fakeDeleteSolve{}
-	if _, err := deleteTime(uc).Handler(t.Context(), commandIn("delete_time")); err == nil || uc.calls != 0 {
+	if _, err := deleteTime(uc, nil).Handler(t.Context(), commandIn("delete_time")); err == nil || uc.calls != 0 {
 		t.Errorf("no timeid: err %v, %d calls; want an error and no call", err, uc.calls)
 	}
 }

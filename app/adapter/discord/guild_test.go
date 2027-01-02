@@ -14,7 +14,7 @@ func TestDecodeGuildCreate(t *testing.T) {
 		"member_count": 42, "joined_at": "2026-12-19T00:00:00Z", "large": false,
 		"roles": [
 			{"id": "100", "name": "@everyone", "permissions": "1024"},
-			{"id": "200", "name": "Bots", "permissions": "18432", "color": 0}
+			{"id": "200", "name": "Bots", "permissions": "18432", "color": 0, "position": 3}
 		],
 		"channels": [
 			{"id": "10", "type": 0, "name": "general", "position": 0, "permission_overwrites": [
@@ -34,7 +34,7 @@ func TestDecodeGuildCreate(t *testing.T) {
 	}
 	want := GuildCreate{
 		ID: 100, Name: "Cube Club", OwnerID: 1, SystemChannelID: 10,
-		Roles: []Role{{ID: 100, Permissions: PermissionViewChannel}, {ID: 200, Permissions: PermissionSendMessages | PermissionEmbedLinks}},
+		Roles: []Role{{ID: 100, Permissions: PermissionViewChannel}, {ID: 200, Permissions: PermissionSendMessages | PermissionEmbedLinks, Position: 3}},
 		Channels: []Channel{
 			{ID: 10, Type: ChannelGuildText, Position: 0, Overwrites: []PermissionOverwrite{
 				{ID: 100, Type: OverwriteRole, Deny: PermissionSendMessages},

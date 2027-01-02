@@ -719,9 +719,70 @@ func TestRouterFollowUpSkipped(t *testing.T) {
 	}
 }
 
-// Outside a handler the router runs, FollowUp does nothing and PathValue finds
-// nothing.
+// What a handler asks for with AfterReply runs once everything else has been
+// sent, in order, with the interaction's context.
+func TestRouterAfterReply(t *testing.T) {
+	tests := []struct {
+		name      string
+		responder *fakeResponder
+		err       error // the handler's
+		want      []string
+	}{
+		{"after the reply and its follow-up", &fakeResponder{}, nil, []string{"callback 5", "edit", "followup", "after 1", "after 2"}},
+		{"not when the handler failed", &fakeResponder{}, errors.New("database down"), []string{"callback 5", "edit"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
+			after := func(name string) func(context.Context) {
+				return func(ctx context.Context) {
+					if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil {
+						t.Errorf("%s: context err %v, want a live one that ends with the token", name, ctx.Err())
+					}
+					if len(got) == 0 {
+						got = tt.responder.order()
+					}
+					got = append(got, name)
+				}
+			}
+			r := NewRouter(tt.responder, discardLogger())
+			r.Command("personal_bests", func(ctx context.Context, _ *discord.Interaction) (*discord.InteractionCallbackRequest, error) {
+				_ = Defer(ctx)
+				AfterReply(ctx, after("after 1"))
+				AfterReply(ctx, after("after 2"))
+				FollowUp(ctx, discord.MessageRequest{Content: "offer"})
+				return contentReply("your bests"), tt.err
+			})
+			r.HandleEvent(t.Context(), commandEvent(`{"id": "1", "name": "personal_bests", "type": 1}`))
+			if len(got) == 0 {
+				got = tt.responder.order()
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("order = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// The solve is saved whether or not its reply arrives, so the work after it
+// still runs.
+func TestRouterAfterReplyNotSent(t *testing.T) {
+	r := NewRouter(&fakeResponder{err: errors.New("unknown interaction")}, discardLogger())
+	ran := false
+	r.Command("delete_time", func(ctx context.Context, _ *discord.Interaction) (*discord.InteractionCallbackRequest, error) {
+		AfterReply(ctx, func(context.Context) { ran = true })
+		return contentReply("deleted"), nil
+	})
+	r.HandleEvent(t.Context(), commandEvent(`{"id": "1", "name": "delete_time", "type": 1}`))
+	if !ran {
+		t.Error("nothing ran after a reply that couldn't be sent, want it to run")
+	}
+}
+
+// Outside a handler the router runs, FollowUp and AfterReply do nothing and
+// PathValue finds nothing.
 func TestFollowUpAndPathValueOutsideRouter(t *testing.T) {
+	AfterReply(t.Context(), func(context.Context) { t.Error("AfterReply ran its function") })
 	FollowUp(t.Context(), discord.MessageRequest{Content: "offer"})
 	if got := PathValue(t.Context(), "id"); got != "" {
 		t.Errorf("PathValue = %q, want empty", got)

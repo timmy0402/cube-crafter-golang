@@ -264,6 +264,45 @@ func (f *fakeDisableReminder) Execute(_ context.Context, discordID int64) (bool,
 	return f.found, f.err
 }
 
+// fakeEnableLevelRoles answers with res and err.
+type fakeEnableLevelRoles struct {
+	res      usecase.EnableLevelRolesResult
+	err      error
+	gotGuild int64
+	calls    int
+}
+
+func (f *fakeEnableLevelRoles) Execute(_ context.Context, guildID int64) (usecase.EnableLevelRolesResult, error) {
+	f.gotGuild = guildID
+	f.calls++
+	return f.res, f.err
+}
+
+// fakeDisableLevelRoles answers with res and err.
+type fakeDisableLevelRoles struct {
+	res      usecase.DisableLevelRolesResult
+	err      error
+	gotGuild int64
+	calls    int
+}
+
+func (f *fakeDisableLevelRoles) Execute(_ context.Context, guildID int64) (usecase.DisableLevelRolesResult, error) {
+	f.gotGuild = guildID
+	f.calls++
+	return f.res, f.err
+}
+
+// fakeSyncLevelRoles records the checks asked for, and fails with err.
+type fakeSyncLevelRoles struct {
+	err error
+	got []usecase.SyncLevelRolesInput
+}
+
+func (f *fakeSyncLevelRoles) Execute(_ context.Context, in usecase.SyncLevelRolesInput) (usecase.SyncLevelRolesResult, error) {
+	f.got = append(f.got, in)
+	return usecase.SyncLevelRolesResult{}, f.err
+}
+
 // recordingResponder records what a router sends: in calls, "callback <type>",
 // "edit" or "followup", in order.
 type recordingResponder struct {

@@ -15,6 +15,7 @@ import (
 	"cubecrafter/app/domain/puzzle"
 	"cubecrafter/app/domain/reminder"
 	"cubecrafter/app/endpoints"
+	"cubecrafter/app/endpoints/levelrole"
 	"cubecrafter/app/endpoints/session"
 	"cubecrafter/app/usecase"
 )
@@ -62,6 +63,12 @@ type Deps struct {
 	// setting a reminder goes on in the component routes.
 	ShowReminder    ShowReminder
 	DisableReminder DisableReminder
+	// EnableLevelRoles and DisableLevelRoles answer /level_roles on and off.
+	EnableLevelRoles  EnableLevelRoles
+	DisableLevelRoles DisableLevelRoles
+	// LevelRoles checks the user's level roles after /delete_time,
+	// /adjust_time and /personal_bests.
+	LevelRoles *levelrole.Check
 	// Timers holds the timers /stopwatch, /scramble and /daily show.
 	Timers *session.Store
 	// Algorithms are the pictures /oll and /pll show; the zero Images shows
@@ -111,6 +118,12 @@ type (
 	DisableReminder interface {
 		Execute(ctx context.Context, discordID int64) (found bool, err error)
 	}
+	EnableLevelRoles interface {
+		Execute(ctx context.Context, guildID int64) (usecase.EnableLevelRolesResult, error)
+	}
+	DisableLevelRoles interface {
+		Execute(ctx context.Context, guildID int64) (usecase.DisableLevelRolesResult, error)
+	}
 )
 
 // All returns every command the bot has.
@@ -119,9 +132,9 @@ func All(deps Deps) []Command {
 		help(),
 		invite(deps.AppID),
 		solveTimes(deps.SolveHistory),
-		personalBests(deps.PersonalBests),
-		deleteTime(deps.DeleteSolve),
-		adjustTime(deps.AdjustSolve),
+		personalBests(deps.PersonalBests, deps.LevelRoles),
+		deleteTime(deps.DeleteSolve, deps.LevelRoles),
+		adjustTime(deps.AdjustSolve, deps.LevelRoles),
 		scramble(deps.GetScramble, deps.Timers),
 		sessions(deps.GetSessions),
 		solveScramble(deps.SolveScramble),
@@ -133,6 +146,7 @@ func All(deps Deps) []Command {
 		pll(deps.Algorithms),
 		check(deps.CheckSolution),
 		train(deps.GetTrainerCase),
+		manageLevelRoles(deps.EnableLevelRoles, deps.DisableLevelRoles),
 	}
 }
 

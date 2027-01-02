@@ -71,7 +71,8 @@ func newTestClient(t *testing.T) *Client {
 	}
 	_, err := testPool.Exec(t.Context(), `
 		TRUNCATE users, solve_times, user_stats, daily_scrambles, daily_solves,
-		         daily_reminders, command_log, command_track
+		         daily_reminders, command_log, command_track, level_roles,
+		         level_role_members
 		RESTART IDENTITY CASCADE`)
 	if err != nil {
 		t.Fatalf("truncate: %v", err)

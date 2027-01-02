@@ -13,17 +13,19 @@ func TestDecodeInteraction(t *testing.T) {
 		data      string
 		wantUser  User
 		wantGuild int64
+		wantRoles []int64
 	}{
 		{
 			name: "guild: user from member",
 			data: `{
 				"id": "1100", "application_id": "1200", "type": 2, "token": "tok",
 				"guild_id": "1300", "channel_id": "1400", "locale": "en-US",
-				"member": {"user": {"id": "1500", "username": "cuber", "global_name": "Cuber"}, "roles": []},
+				"member": {"user": {"id": "1500", "username": "cuber", "global_name": "Cuber"}, "roles": ["1700", "1701"]},
 				"data": {"id": "1600", "name": "help", "type": 1}
 			}`,
 			wantUser:  User{ID: 1500, Username: "cuber", GlobalName: "Cuber"},
 			wantGuild: 1300,
+			wantRoles: []int64{1700, 1701},
 		},
 		{
 			name: "DM: user at the top level, no guild",
@@ -48,6 +50,9 @@ func TestDecodeInteraction(t *testing.T) {
 			}
 			if got.GuildID != tt.wantGuild {
 				t.Errorf("GuildID = %d, want %d", got.GuildID, tt.wantGuild)
+			}
+			if !slices.Equal(got.MemberRoles, tt.wantRoles) {
+				t.Errorf("MemberRoles = %v, want %v", got.MemberRoles, tt.wantRoles)
 			}
 			if got.User != tt.wantUser {
 				t.Errorf("User = %+v, want %+v", got.User, tt.wantUser)

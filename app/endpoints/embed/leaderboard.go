@@ -11,7 +11,7 @@ import (
 // Replies of /leaderboard.
 const (
 	// GuildOnly refuses /leaderboard outside a server, where there are no
-	// members to rank.
+	// members to rank, and /level_roles, which has no roles to manage there.
 	GuildOnly = "This command only works in a server."
 	// NoDailySolvesToday answers /leaderboard when no member of the server has
 	// done today's daily challenge.

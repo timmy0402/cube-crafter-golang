@@ -144,6 +144,14 @@ func (r DailyReminder) toDomain() (reminder.Reminder, error) {
 	}, nil
 }
 
+// LevelRole is a row of level_roles: the role a server gives for one 3x3
+// level.
+type LevelRole struct {
+	GuildID int64 `db:"guild_id"`
+	Level   int   `db:"level"` // in whole seconds: 20 is sub-20
+	RoleID  int64 `db:"role_id"`
+}
+
 // CommandLog is a row of command_log: one slash command used.
 type CommandLog struct {
 	LogID       int64     `db:"log_id"`

@@ -14,23 +14,24 @@ References:
 
 | File | Contents |
 |---|---|
-| `app/endpoints/router.go` | `Router` (`Command`, `Component`, `Use`, `OnGuildJoin`, `HandleEvent`), `Handler`, `GuildJoinHandler` (and `guildJoined`, which decodes the event), `Middleware`, `Responder`, `Defer` and `DeferPrivate` (and their `deferral`), `FollowUp` (and `followups`), `PathValue`, `route` (finds the handler of one interaction), `isReply`, `routeKey`, and the error reply (ephemeral, unless the handler deferred). Package doc. |
+| `app/endpoints/router.go` | `Router` (`Command`, `Component`, `Use`, `OnGuildJoin`, `HandleEvent`), `Handler`, `GuildJoinHandler` (and `guildJoined`, which decodes the event), `Middleware`, `Responder`, `Defer` and `DeferPrivate` (and their `deferral`), `FollowUp` (and `followups`), `AfterReply` (and `afterReply`), `PathValue`, `route` (finds the handler of one interaction), `isReply`, `routeKey`, and the error reply (ephemeral, unless the handler deferred). Package doc. |
 | `app/endpoints/pattern.go` | Component patterns: `componentRoute`, `patternPart`, `parsePattern`, `match`. |
 | `app/endpoints/middleware.go` | `CommandLogger` and `LogCommands`. |
-| `app/endpoints/command/command.go` | `Command` (definition, and `Handler` or `Subcommands`; `Routes` yields its router keys), `Deps` and the use-case interfaces it holds (`SolveHistory`, `PersonalBests`, `DeleteSolve`, `AdjustSolve`, `GetScramble`, `GetSessions`, `SolveScramble`, `CheckSolution`, `Leaderboard`, `StartDaily`, `GetTrainerCase`, `ShowReminder`, `DisableReminder`) plus `ImagePreparer`, `Timers` (the `*session.Store`) and `Algorithms` (the `catalog.Images` `/oll` and `/pll` show), `All` (every command), `Definitions`, and the replies `embedReply`, `textReply` (public) and `ephemeralReply`. Package doc. |
+| `app/endpoints/command/command.go` | `Command` (definition, and `Handler` or `Subcommands`; `Routes` yields its router keys), `Deps` and the use-case interfaces it holds (`SolveHistory`, `PersonalBests`, `DeleteSolve`, `AdjustSolve`, `GetScramble`, `GetSessions`, `SolveScramble`, `CheckSolution`, `Leaderboard`, `StartDaily`, `GetTrainerCase`, `ShowReminder`, `DisableReminder`, `EnableLevelRoles`, `DisableLevelRoles`) plus `LevelRoles` (the check after a solve), `ImagePreparer`, `Timers` (the `*session.Store`) and `Algorithms` (the `catalog.Images` `/oll` and `/pll` show), `All` (every command), `Definitions`, and the replies `embedReply`, `textReply` (public) and `ephemeralReply`. Package doc. |
 | `app/endpoints/command/options.go` | `puzzleOption` / `puzzleOptionOf` / `puzzleFrom` / `puzzleNamed` (the `puzzle` option, or another name such as `/stopwatch`'s `arg`, optional and 3x3 when left out unless a command sets `Required`) and `timeIDOption` / `timeIDFrom` (the required integer `timeid`). |
 | `app/endpoints/command/help.go`, `invite.go`, `time.go`, `personal_bests.go`, `delete_time.go`, `adjust_time.go`, `scramble.go`, `sessions.go`, `solve.go`, `leaderboard.go`, `stopwatch.go`, `reminder.go`, `daily.go`, `algorithm.go`, `train.go` | One slash command each, except `algorithm.go`, which holds `/oll` and `/pll` (`oll` and `pll`, both built by `algorithms` from a `catalog.Set`). `stopwatch.go` also has `newTimer`, which `/scramble` and `/daily` use for their timers (`/daily` with the challenge's date, the others with a zero date). `reminder.go` is `/reminder`, the first command with `Subcommands`; its function is `dailyReminder`, because `reminder` is the domain package `command.go` imports. |
 | `app/endpoints/component/` | Component routes: `component.go` (`Route`, `Deps`, `All`, the `RecordSolve`, `SetReminder` and `MessageEditor` interfaces, reply helpers), `timer.go` (the timer's buttons, routes and timeout edit; see `timer.md`), `reminder.go` (the reminder flow: `presetZones`, `TimezonePicker`, `RemindMeButton`, the menu, the two forms and their routes; see "The reminder flow"), `algorithm.go` (`AlgorithmView`, the group menu and the Back and Next routes, `algorithmUpdate`; see "The algorithm guides"), `train.go` (`TrainView`, and the Show algorithm and Next routes; see "The trainer"). |
 | `app/endpoints/session/` | The timers kept in memory: `Store`, `Timer`, its states and refusals. See `timer.md`. |
 | `app/endpoints/event/`, `app/endpoints/job/` | The welcome message on joining a server (`event.Welcome`) and the scheduled jobs (`job.All`). See `jobs.md`. |
+| `app/endpoints/command/level_roles.go`, `app/endpoints/levelrole/` | `/level_roles`, and the level role check that four handlers run after their reply. See `level-roles.md`. |
 | `app/endpoints/command/check.go` | `/check` (see Deferral); `checkMoves` reads a required text option. |
 | `app/endpoints/embed/` | `embed.go` (colors, `ColorYellow` for OLL), `algorithm.go` (`AlgorithmNotYours`, `AlgorithmGroupPlaceholder`, `NoAlgorithmSelected`, `AlgorithmPage`), `train.go` (every `/train` string), `help.go`, `invite.go`, `error.go` (`UnknownCommand`, `CommandFailed`, `UnknownComponent`), `solve.go` (the solve commands' embeds and messages, `Seconds`, `Mean`), `level.go` (how a 3x3 level and the way to the next one are shown), `scramble.go` (`ScrambleFailed`, `TooManyScrambles`, the `/scramble` embed), `solution.go` (`SolutionFailed`, the `/solve` embed), `check.go` (`Checked`, `CheckFailed`), `leaderboard.go` (`GuildOnly`, `NoDailySolvesToday`, the `/leaderboard` embed, one line per member, which stops adding lines before the description passes Discord's 4,096 characters), `timer.go` (every timer string and embed), `reminder.go` (every `/reminder` reply: `PickTimezone`, `InvalidReminderTime`, `UnknownTimezone`, `ReminderSet`, `ReminderSettings`, the "no reminder" and failure lines), `daily.go` (`DailyNotGenerated`, `DailyReminderOffer`, `DailyAlreadyDone`), `jobs.go` (`DailyReminderDM`, `Statuses`), `welcome.go` (`Welcome`). |
-| `app/adapter/discord/interaction.go` | Received: the wire type `interactionCreateResponse`, whose `data` stays raw until the type is known, then `commandDataResponse` (commands, autocomplete) or `componentDataResponse` (components, modal submits) with `submittedComponentResponse`, and the bot types `Interaction`, `User`, `CommandData`, `CommandOption`, `ComponentData` (`CustomID`, `Type`, `Values`, `Inputs`). `DecodeInteraction`, `textInputs`. `CommandData.StringOption` and `IntOption`. `InteractionType` constants. |
+| `app/adapter/discord/interaction.go` | Received: the wire type `interactionCreateResponse`, whose `data` stays raw until the type is known, then `commandDataResponse` (commands, autocomplete) or `componentDataResponse` (components, modal submits) with `submittedComponentResponse`, and the bot types `Interaction`, `User`, `CommandData`, `CommandOption`, `ComponentData` (`CustomID`, `Type`, `Values`, `Inputs`). `Interaction.MemberRoles` are the user's role IDs in the server. `DecodeInteraction`, `textInputs`. `CommandData.StringOption` and `IntOption`. `InteractionType` constants. |
 | `app/adapter/discord/message.go` | Sent: `InteractionCallbackRequest` (with `Modal`, and a `MarshalJSON` that sends it as `data`), `MessageRequest` (with `Components`, `Attachments` and `Files`), `AttachmentRequest`, `File`, `EmbedRequest`, `EmbedFieldRequest`, `EmbedImageRequest`, `EmbedFooterRequest`. `CallbackType` 4–7 and 9, and `MessageFlagEphemeral`. |
 | `app/adapter/discord/component.go` | Sent: `ComponentRequest` (the interface), `ActionRowRequest`, `ButtonRequest` (`ButtonStyle` 1–4), `EmojiRequest`, `StringSelectRequest`, `SelectOptionRequest`, `LabelRequest`, `TextInputRequest` (`TextInputStyle`), `ModalRequest`. `ComponentType` constants. Each component's `MarshalJSON` writes its `type`. |
-| `app/adapter/discord/command.go` | Sent: `ApplicationCommandRequest`, `CommandOptionRequest` (with `MinValue` / `MaxValue` for an integer, `MaxLength` for a string), `OptionChoiceRequest`. `CommandType` and `OptionType` constants. |
-| `app/adapter/discord/apiclient.go` | Raw calls: `CreateInteractionResponse`, `EditOriginalInteractionResponse`, `CreateFollowupMessage`, `BulkOverwriteGlobalCommands`, `BulkOverwriteGuildCommands`, `ListGuildMembers`, `GetGuild`, `CreateDM`, `CreateMessage`. `newMessageRequest` (JSON, or multipart with files), `withAttachments`, `newJSONRequest`. |
-| `app/adapter/discord/service.go` | `RespondInteraction`, `EditOriginalResponse` and `SendFollowup` (together they implement `endpoints.Responder`), and `RegisterCommands`. For `/leaderboard`: `GuildMemberIDs` (pages the member list) and `GuildName`. For the jobs and the welcome: `SendDM` and `SendMessage`. `requestError`, and `checkStatus(resp, route)`, which returns an `*APIError` (route, status, Discord's JSON `code`; it matches `usecase.ErrRateLimited` for a 429, and `usecase.ErrRecipientUnreachable` for codes 50007 and 50278). |
+| `app/adapter/discord/command.go` | Sent: `ApplicationCommandRequest` (with `DefaultMemberPermissions`), `CommandOptionRequest` (with `MinValue` / `MaxValue` for an integer, `MaxLength` for a string), `OptionChoiceRequest`. `CommandType` and `OptionType` constants. |
+| `app/adapter/discord/apiclient.go` | Raw calls: `CreateInteractionResponse`, `EditOriginalInteractionResponse`, `CreateFollowupMessage`, `BulkOverwriteGlobalCommands`, `BulkOverwriteGuildCommands`, `ListGuildMembers`, `GetGuild`, `CreateDM`, `CreateMessage`, and for level roles `GetGuildMember`, `AddGuildMemberRole`, `RemoveGuildMemberRole`, `ListGuildRoles`, `CreateGuildRole`, `DeleteGuildRole`. `newMessageRequest` (JSON, or multipart with files), `withAttachments`, `newJSONRequest`. |
+| `app/adapter/discord/service.go` | `RespondInteraction`, `EditOriginalResponse` and `SendFollowup` (together they implement `endpoints.Responder`), and `RegisterCommands`. For `/leaderboard`: `GuildMemberIDs` (pages the member list) and `GuildName`. For the jobs and the welcome: `SendDM` and `SendMessage`. For level roles: `GuildMember` (one member's roles, and whether they are `pending`), `AddMemberRole`, `RemoveMemberRole`, `GuildRoles`, `CreateRole`, `DeleteRole`. `requestError`, and `checkStatus(resp, route)`, which returns an `*APIError` (route, status, Discord's JSON `code`; it matches `usecase.ErrRateLimited` for a 429, `usecase.ErrRecipientUnreachable` for codes 50007 and 50278, `ErrMissingPermission` for any other 403, and `ErrUnknownGuild`, `ErrUnknownMember`, `ErrUnknownRole` and `ErrTooManyRoles` for theirs: `level-roles.md`). |
 | `app/adapter/discord/channel.go`, `guild.go`, `permissions.go` | `ChannelType`, `OverwriteType`, the wire types `createDMRequest` and `channelResponse`; `GuildCreate` and `DecodeGuildCreate`; `Permissions` and `GuildCreate.ChannelPermissions`. See `jobs.md`, "The welcome message". |
 | `app/adapter/discord/member_cache.go` | `MemberCache` (`usecase.MemberSource`): each guild's name and member IDs, kept for 5 minutes. `GuildSource`, which `*Service` satisfies. See "Server members" below. |
 | `app/catalog/` | `catalog.go`: the OLL, PLL and F2L algorithms (`algorithms.json`, compiled in), `Set`, `Sets` (OLL and PLL: the guides and the preload), `TrainerSets` (all three), `Case`, `CaseIDs`, `FindCase`, `Group`, `groupCases`, `Groups`, `GroupBySlug`. `preload.go`: `Images`, `ObjectSource`, `ObjectKey`, `Preload` and its `Report`. Standard library only. See "The algorithm guides". |
@@ -43,6 +44,7 @@ References:
 - `endpoints` imports `discord` for its types, `gateway` for `Event`, and `embed` for text.
 - `command` imports `endpoints`, `discord`, `embed`, `usecase` (for the input and result types), `domain/puzzle`, and `component` and `session` for the timer. `component` imports `endpoints`, `discord`, `embed`, `session`, `usecase` and the domain, never `command`. `session` imports only the domain. `embed` imports `discord` and the domain. `command`, `component` and `embed` also import `catalog` for `/oll`, `/pll` and `/train`.
 - `catalog` imports only the standard library, `storage` that and `platform/sigv4`, and neither imports the other: `catalog.Preload` reads through its own `ObjectSource` interface, which `*storage.Client` satisfies, and `cmd/main.go` joins them.
+- `levelrole` imports `endpoints` (for `AfterReply`), `discord`, `embed`, `usecase` and `domain/level`. `command` and `component` import it.
 - `event` imports `endpoints` (for `GuildJoinHandler`), `discord` and `embed`. `job` imports `discord`, `gateway`, `embed`, `usecase` (for the result types) and `platform/scheduler`, which imports only the standard library. Neither is imported by `command` or `component`.
 - `discord` never imports `endpoints`.
 - The router reaches Discord and the database only through interfaces: `Responder` and `CommandLogger`. The handlers reach the use cases through the interfaces in `Deps`. `cmd/main.go` is the only place that chooses `*discord.Service`, `*postgres.Client` and the `*usecase.…` types for them.
@@ -67,6 +69,9 @@ commands := command.All(command.Deps{
     StartDaily:      usecase.NewStartDaily(db, db, db, usecase.ClockFunc(time.Now)),
     ShowReminder:    usecase.NewShowReminder(db, db),
     DisableReminder: usecase.NewDisableReminder(db, db),
+    EnableLevelRoles:  usecase.NewEnableLevelRoles(db, roleManager, &roleSetup, syncRoles.Resume), // level-roles.md
+    DisableLevelRoles: usecase.NewDisableLevelRoles(db, roleManager, &roleSetup),
+    LevelRoles:        levelRoles, // levelrole.NewCheck(syncRoles, logger), shared with the component routes
     Timers:          timers, // session.NewStore(session.IdleTimeout, component.TimerExpired(discordService, logger))
     GetTrainerCase:  trainerCases, // usecase.NewGetTrainerCase(scrambles), shared with the component routes
     Algorithms:      algorithms,
@@ -83,13 +88,14 @@ for _, c := range commands {
 for _, rt := range component.All(component.Deps{
     Timers:      timers,
     RecordSolve: usecase.NewRecordSolve(txm),
+    LevelRoles:  levelRoles,
     SetReminder: usecase.NewSetReminder(txm),
     GetTrainerCase: trainerCases,
     Algorithms:  algorithms,
 }) {
     router.Component(rt.Pattern, rt.Handler) // "timer/{id}/start", …, "reminder/time/{tz...}", …, "alg/{set}/{owner}", …, "train/show/{set}/{case}", …
 }
-gw := gateway.NewManager(gateway.Options{ /* … */ Handler: router.HandleEvent })
+gw = gateway.NewManager(gateway.Options{ /* … */ Handler: router.HandleEvent }) // declared earlier: the level role manager asks it for the bot's user ID
 router.OnGuildJoin(event.Welcome(discordService, gw, logger)) // gw knows the bot's user ID
 // … then the jobs, started once gw is READY (jobs.md, "Wiring")
 ```
@@ -130,6 +136,7 @@ gateway read loop → own goroutine → Router.HandleEvent(ctx, ev)
                                          deferral, so the edit is CommandFailed instead
   handler returned no error, reply sent → SendFollowup for each FollowUp, in order
   Info "interaction handled"           command or component, user, guild, interaction, took, deferred
+  handler returned no error            → each AfterReply function, in order, even if the reply couldn't be sent
 ```
 
 Unknown commands and components don't go through the middleware, so they aren't logged in `command_log`.
@@ -314,9 +321,18 @@ At boot, before the commands are registered, `algorithmImages` in `cmd/main.go` 
 - **F2L** is in `catalog.TrainerSets` but not in `Sets`: it has no groups, no pictures and no guide. Its 41 algorithms are copied from the API's repository (`AlgorithmSet.kt`), with `Rw` written `r`. The numbers are SpeedCubeDB's, as the API's are; some lists count the solved pair as 37, which makes these 37 to 41 their 38 to 42.
 - `/train` is logged as `train`.
 
+### Work after the reply
+
+`endpoints.AfterReply(ctx, fn)` asks the router to run `fn` once the reply and its follow-ups have gone out, on the same goroutine, for work the reply mustn't wait for. Its one user is the level role check (`level-roles.md`).
+
+- **It runs even if the reply couldn't be sent**, since what the handler did is done. It doesn't run if the handler returned an error.
+- **Shutdown waits for it**, as for any handler, and doesn't cancel its context, so `fn` must end by itself within the 20 s grace.
+- `interaction handled` is logged before it, so `took` stays the time of the reply.
+- Outside the router (a handler's unit test) it does nothing.
+
 ## Levels (sub-30, sub-20)
 
-A user's 3x3 level comes from their best Ao12 (`domain.md`, `level`). Only the bot's messages show it, in three places:
+A user's 3x3 level comes from their best Ao12 (`domain.md`, `level`). The bot's messages show it in three places, and a server can also turn on a role for each level (`level-roles.md`):
 
 - **`/personal_bests`**, for the 3x3 only: a "Level" field, such as `**Sub-25** · 1.33s to go to sub-20`. Without an Ao12 it says how to get one.
 - **The timer**, when a solve reaches a new level (`timer.md`).
@@ -326,7 +342,7 @@ A user's 3x3 level comes from their best Ao12 (`domain.md`, `level`). Only the b
 
 ## Server members (`/leaderboard`)
 
-There is no membership table. `/leaderboard` asks Discord for the server's members when it runs, and the `Leaderboard` query matches their IDs against `users.discord_id` as one array parameter.
+There is no membership table for `/leaderboard`. The one table that says which servers a user is in, `level_role_members`, holds only what the level role check needs (the servers with level roles on, `level-roles.md`), and `/level_roles off` deletes a server's rows; don't use it here. `/leaderboard` asks Discord for the server's members when it runs, and the `Leaderboard` query matches their IDs against `users.discord_id` as one array parameter.
 
 - **`Service.GuildMemberIDs`** pages `GET /guilds/{guild}/members` with `limit=1000`. Each page starts `after` the **highest** user ID of the page before (Discord: "the highest user id in the previous page"), and the first page shorter than 1,000 ends it. A member without `user` (optional in the docs) is skipped. A full page that doesn't raise `after` is an error rather than an endless loop.
 - **It needs the Server Members intent enabled on the application**, which production has approved. Without it Discord refuses the call (most likely a 403; not yet seen live), and the user sees the public `CommandFailed`. The gateway still identifies with `GUILDS` only: no member events, no privileged intent in Identify.
@@ -425,7 +441,7 @@ go test ./app/endpoints/... ./app/adapter/discord/ ./app/platform/... ./app/cata
 | `command/check_test.go` | `puzzle` required with every puzzle, both texts required with their lengths; a private deferral, then solved, not solved, refused moves (the Scrambler's reason, no error to log), an outage (`CheckFailed`, its error logged) or another error edited in; a missing option fails privately with no deferral. |
 | `command/leaderboard_test.go` | After a deferral, the embed with the server's name and the times, for the interaction's guild; no entries is a public text in the edit; in a DM, an ephemeral `GuildOnly` **with no deferral** and no use case call; a use case error edits in the public `CommandFailed`. |
 | `command/command_test.go` | Every definition is valid for Discord (names, descriptions, and every option: name, description, required before optional, at most 25 choices, a string's maximum length), names are unique, each command has a handler or exactly one per subcommand option (`checkHandlers`), `Definitions` keeps order; `Routes` yields `name`, or `name sub` per subcommand in name order; the helpers `find` and `runEmbedCommand`. |
-| `command/help_test.go`, `invite_test.go` | Public type-4 reply with one embed; title, color, the 14 `/help` fields (none inline), and the invite link with the app ID. |
+| `command/help_test.go`, `invite_test.go` | Public type-4 reply with one embed; title, color, the 15 `/help` fields (none inline), and the invite link with the app ID. |
 | `command/time_test.go` | The `puzzle` option (14 choices, pyraminx → `PYRA`, 3x3 one-handed → `3x3OH`); 3x3 when left out; no user row and no history answered ephemerally; the embed's title, color and three inline fields (`+2` shown with its 2 s, DNF with its stopped time, a DNF average, N/A); a use case error and an unknown puzzle are errors. |
 | `command/personal_bests_test.go` | No user row and no bests answered ephemerally; the gold embed, with N/A for an unset best and no inline field; the Level field with no Ao12, over a minute, on a barrier and at the fastest level, and no such field for the 4x4. |
 | `command/delete_time_test.go`, `adjust_time_test.go` | `timeid` a required integer, `operation`'s two choices; the input passed to the use case; the public confirmation; each refusal mapped to its ephemeral message (wrapped errors too); the two `+2` refusals differ; a use case error, a missing `timeid` and an unknown operation are errors, with no use case call. |
@@ -446,8 +462,8 @@ go test ./app/endpoints/... ./app/adapter/discord/ ./app/platform/... ./app/cata
 
 Requires `config.yaml` with the **test bot's** `token` and `application_id`, and `dev_guild_id` set to the test server.
 
-1. `go run ./cmd`: the logs show `config loaded source=config.yaml`, `postgres pool ready`, then `algorithm pictures …` (see "The picture preload"), `commands registered scope=guild guild=… count=17` (14 before `/solve`, `/check` and `/train`, 12 before `/oll` and `/pll`, 11 before `/daily`, 10 before `/reminder`, 9 before `/stopwatch`), then `gateway: all shards ready`.
-2. In the test server, `/help` shows a blue embed with 14 fields, and `/invite` shows a green embed whose link opens the bot's install page. The link needs Default Install Settings on the test app (Installation page). Each logs `endpoints: interaction handled`.
+1. `go run ./cmd`: the logs show `config loaded source=config.yaml`, `postgres pool ready`, then `algorithm pictures …` (see "The picture preload"), `commands registered scope=guild guild=… count=18` (17 before `/level_roles`, 14 before `/solve`, `/check` and `/train`, 12 before `/oll` and `/pll`, 11 before `/daily`, 10 before `/reminder`, 9 before `/stopwatch`), then `gateway: all shards ready`.
+2. In the test server, `/help` shows a blue embed with 15 fields, and `/invite` shows a green embed whose link opens the bot's install page. The link needs Default Install Settings on the test app (Installation page). Each logs `endpoints: interaction handled`.
 3. `SELECT command_name, usage_month, usage_count FROM command_track;` shows `help` and `invite`.
 4. The solve commands need solves in the dev database, which only the timer (phase 5) creates, and a refused command creates no user row (the refusal rolls back `EnsureUser`). The vault note `Testing/Solve Commands Live Check.md` has the seed (`Testing/Solve Commands SQL/seed-solves.sql`, run with `-v me=<Discord ID>` into `postgres18`'s `cubecrafter`), a 15-step script with every expected reply, and the queries that check the database afterwards. Rows inserted by SQL have no `user_stats` row, so `/personal_bests` says there are none until an adjust or a delete recomputes them. Run on 2026-12-12: every reply and the final database state matched.
 5. `/leaderboard` needs the **Server Members intent enabled on the test application** (Developer Portal, Bot page). Production's approval doesn't cover the test app, but a bot in under 100 servers only has to switch it on. Without it the reply is the public `CommandFailed`, and the log shows Discord's refusal of `GET /guilds/{guild}/members` (expected: a 403; note what it really is). With no entry today: the public "No daily solves found for today." Then insert a `daily_solves` row dated today (UTC) for your own user and one for a user who isn't in the server. Only yours shows, under "<server>'s Daily Leaderboard". A second `/leaderboard` within 5 minutes makes no member request, so its `took` is lower. Run on 2026-12-13: the test application already had the intent enabled; "no entries" (1.23 s), then the embed with only the owner's `14.34s (+2)` and not the non-member's faster 9.00 (1.07 s, a gap too small to prove the cache hit); `command_track` counted `leaderboard`; no warning or error. The test entries were deleted afterwards.
@@ -500,4 +516,4 @@ DMs can't be checked live with `dev_guild_id`, because guild commands don't appe
 
 ## Build order
 
-Step 5.1 built the router side of components, modals, type-6 deferral, follow-ups and subcommands; step 5.2 the timer (`timer.md`), the first component that is sent; step 5.3 `/reminder` and its select → modal flow; step 5.4 `/daily`, the first `FollowUp`; step 5.5 `/oll` and `/pll`, with paging whose state lives in the `custom_id`, and the S3 preload. The private deferral (`DeferPrivate`) came after them, for the commands that send a user's moves to the Scrambler. `/solve`, `/check` and `/train` came later too, and all 17 commands are registered.
+Step 5.1 built the router side of components, modals, type-6 deferral, follow-ups and subcommands; step 5.2 the timer (`timer.md`), the first component that is sent; step 5.3 `/reminder` and its select → modal flow; step 5.4 `/daily`, the first `FollowUp`; step 5.5 `/oll` and `/pll`, with paging whose state lives in the `custom_id`, and the S3 preload. The private deferral (`DeferPrivate`) came after them, for the commands that send a user's moves to the Scrambler. `/solve`, `/check`, `/train` and `/level_roles` came later too, and all 18 commands are registered.

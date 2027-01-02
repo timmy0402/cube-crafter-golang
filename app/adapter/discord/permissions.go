@@ -11,6 +11,7 @@ const (
 	PermissionViewChannel   Permissions = 1 << 10
 	PermissionSendMessages  Permissions = 1 << 11
 	PermissionEmbedLinks    Permissions = 1 << 14
+	PermissionManageRoles   Permissions = 1 << 28
 
 	// permissionAll is what the guild's owner and an administrator have.
 	permissionAll = ^Permissions(0)

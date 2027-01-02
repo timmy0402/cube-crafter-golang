@@ -4,13 +4,16 @@ import (
 	"context"
 
 	"cubecrafter/app/adapter/discord"
+	"cubecrafter/app/domain/level"
 	"cubecrafter/app/domain/solve"
 	"cubecrafter/app/endpoints/embed"
+	"cubecrafter/app/endpoints/levelrole"
 )
 
 // personalBests is /personal_bests: the user's best single, Ao5 and Ao12 for
-// a puzzle.
-func personalBests(uc PersonalBests) Command {
+// a puzzle. For the 3x3 it also shows their level, and checks that they have
+// its role: a member can use it to get the role without saving a solve.
+func personalBests(uc PersonalBests, levelRoles *levelrole.Check) Command {
 	return Command{
 		Definition: discord.ApplicationCommandRequest{
 			Name:        "personal_bests",
@@ -31,6 +34,9 @@ func personalBests(uc PersonalBests) Command {
 				return ephemeralReply(embed.NoSolvesYet), nil
 			case res.Bests == solve.PersonalBests{}:
 				return ephemeralReply(embed.NoPersonalBests(p)), nil
+			}
+			if p == level.Puzzle {
+				levelRoles.AfterReply(ctx, in)
 			}
 			return embedReply(embed.PersonalBests(in.User.Username, p, res.Bests)), nil
 		},

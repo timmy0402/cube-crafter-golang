@@ -6,12 +6,13 @@ import (
 
 	"cubecrafter/app/adapter/discord"
 	"cubecrafter/app/endpoints/embed"
+	"cubecrafter/app/endpoints/levelrole"
 	"cubecrafter/app/usecase"
 )
 
 // deleteTime is /delete_time: deletes one of the user's solves, by the ID
-// /time shows.
-func deleteTime(uc DeleteSolve) Command {
+// /time shows. The user's level may drop with it.
+func deleteTime(uc DeleteSolve, levelRoles *levelrole.Check) Command {
 	return Command{
 		Definition: discord.ApplicationCommandRequest{
 			Name:        "delete_time",
@@ -33,6 +34,7 @@ func deleteTime(uc DeleteSolve) Command {
 			case err != nil:
 				return nil, err
 			}
+			levelRoles.AfterReply(ctx, in)
 			return textReply(embed.Deleted(id)), nil
 		},
 	}
