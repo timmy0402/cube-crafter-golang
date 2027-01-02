@@ -447,14 +447,26 @@ func jsonServer(t *testing.T, status int, body string) (*httptest.Server, func()
 	}
 }
 
-func TestServiceMemberRoles(t *testing.T) {
-	srv, last := jsonServer(t, http.StatusOK, `{"user": {"id": "500"}, "roles": ["41771983423143936", "7"], "joined_at": "2026-01-01T00:00:00Z"}`)
-	got, err := NewService(testClient(t, srv, "t")).MemberRoles(t.Context(), 300, 500)
-	if err != nil || !slices.Equal(got, []int64{41771983423143936, 7}) {
-		t.Fatalf("MemberRoles = %v, %v; want both roles", got, err)
+func TestServiceGuildMember(t *testing.T) {
+	tests := []struct {
+		name, body string
+		pending    bool
+	}{
+		{"pending left out", `{"user": {"id": "500"}, "roles": ["41771983423143936", "7"], "joined_at": "2026-01-01T00:00:00Z"}`, false},
+		{"has accepted the rules", `{"roles": ["41771983423143936", "7"], "pending": false}`, false},
+		{"hasn't yet", `{"roles": ["41771983423143936", "7"], "pending": true}`, true},
 	}
-	if r := last(); r.method != http.MethodGet || r.path != "/api/v10/guilds/300/members/500" {
-		t.Errorf("request = %s %s, want GET of member 500", r.method, r.path)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, last := jsonServer(t, http.StatusOK, tt.body)
+			got, err := NewService(testClient(t, srv, "t")).GuildMember(t.Context(), 300, 500)
+			if err != nil || !slices.Equal(got.RoleIDs, []int64{41771983423143936, 7}) || got.Pending != tt.pending {
+				t.Fatalf("GuildMember = %+v, %v; want both roles, pending %v", got, err, tt.pending)
+			}
+			if r := last(); r.method != http.MethodGet || r.path != "/api/v10/guilds/300/members/500" {
+				t.Errorf("request = %s %s, want GET of member 500", r.method, r.path)
+			}
+		})
 	}
 }
 

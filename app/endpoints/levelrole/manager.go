@@ -18,7 +18,7 @@ import (
 // satisfies it.
 type RoleService interface {
 	GuildRoles(ctx context.Context, guildID int64) ([]discord.Role, error)
-	MemberRoles(ctx context.Context, guildID, userID int64) ([]int64, error)
+	GuildMember(ctx context.Context, guildID, userID int64) (usecase.GuildMember, error)
 	CreateRole(ctx context.Context, guildID int64, name string) (int64, error)
 	DeleteRole(ctx context.Context, guildID, roleID int64) error
 }
@@ -51,7 +51,7 @@ func (m Manager) GuildRoles(ctx context.Context, guildID int64) (usecase.GuildRo
 	if err != nil {
 		return usecase.GuildRoles{}, err
 	}
-	own, err := m.Service.MemberRoles(ctx, guildID, m.BotID())
+	bot, err := m.Service.GuildMember(ctx, guildID, m.BotID())
 	if err != nil {
 		return usecase.GuildRoles{}, err
 	}
@@ -59,7 +59,7 @@ func (m Manager) GuildRoles(ctx context.Context, guildID int64) (usecase.GuildRo
 	highest := discord.Role{ID: guildID} // @everyone, which has the guild's ID and the lowest position
 	var can discord.Permissions
 	for _, r := range roles {
-		if r.ID != guildID && !slices.Contains(own, r.ID) {
+		if r.ID != guildID && !slices.Contains(bot.RoleIDs, r.ID) {
 			continue
 		}
 		can |= r.Permissions

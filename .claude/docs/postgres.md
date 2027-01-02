@@ -22,7 +22,7 @@ Fixed choices:
 | `daily_solve.go` | `GetDailySolve`, `InsertDailySolve`, `Leaderboard` (and its `standingRow`). |
 | `daily_reminder.go` | `UpsertDailyReminder`, `GetDailyReminder`, `DisableDailyReminder`, `ActiveDailyReminders` (and its `activeReminderRow`), `MarkReminderSent`. |
 | `level_role.go` | `GetLevelRoles`, `UpsertLevelRole`, `DeleteLevelRole`. |
-| `level_role_member.go` | `GetLevelRoleState` (and its `levelRoleStateRow`), `UpsertLevelRoleMember`, `DeleteLevelRoleMember`, `DeleteLevelRoleMembers`. |
+| `level_role_member.go` | `GetLevelRoleState` (and its `levelRoleStateRow`), `UpsertLevelRoleMember`, `MarkLevelRoleMemberUnfinished`, `DeleteLevelRoleMember`, `DeleteLevelRoleMembers`. |
 | `command.go` | `LogCommand`. |
 | `migrate.go` | `Migrate`, used by `cmd/migrate` and the tests. |
 
@@ -54,7 +54,8 @@ Fixed choices:
 | `GetLevelRoles(guildID)` | `map[level.Level]int64` | The role of each level. Empty when level roles are off. |
 | `UpsertLevelRole(guildID, l, roleID)`, `DeleteLevelRole(guildID, roleID)` | | |
 | `GetLevelRoleState(discordID)` | `usecase.LevelRoleState` | One query after every 3x3 solve: the best Ao12 for `level.Puzzle`, and every server that is on, one row each, with its roles as arrays and the user's `level_role_members` row. No servers for a user with no row. |
-| `UpsertLevelRoleMember(userID, guildID, roleID, at)` | | `roleID` 0 writes NULL: not a member at that time. Writes nothing for a server without level roles, so a check still running during `/level_roles off` leaves no row behind. |
+| `UpsertLevelRoleMember(userID, guildID, roleID, at)` | | `roleID` 0 writes NULL: not a member at that time. Writes nothing for a server without level roles, so a check still running during `/level_roles off` leaves no row behind. Clears `unfinished`. |
+| `MarkLevelRoleMemberUnfinished(userID, guildID, at)` | | Before the user's roles change. Keeps the role stored, or makes a row without one (`at` is its `checked_at`). Writes nothing for a server without level roles either. |
 | `DeleteLevelRoleMember(userID, guildID)`, `DeleteLevelRoleMembers(guildID)` | | One user in a server, or all of them. |
 | `LogCommand(name)` | | `command_log` and the monthly `command_track` count, in one statement. |
 

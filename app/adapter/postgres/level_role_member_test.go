@@ -113,12 +113,60 @@ func TestLevelRoleMembersDeleted(t *testing.T) {
 	}
 }
 
+// The mark keeps the role stored, makes a row for a user without one, and goes
+// with the outcome.
+func TestMarkLevelRoleMemberUnfinished(t *testing.T) {
+	c := newTestClient(t)
+	ctx := t.Context()
+	at := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	amy, _ := newUser(t, c, 500), newUser(t, c, 501)
+	for g := range int64(3) {
+		must(c.UpsertLevelRole(ctx, g+1, 20, (g+1)*100+20))
+	}
+	must(c.UpsertLevelRoleMember(ctx, amy, 1, 120, at))
+	want := func(given int64, unfinished ...bool) {
+		t.Helper()
+		servers := levelRoleState(t, c, 500).Servers
+		if s := servers[0]; s.Given != given || !s.Checked.Equal(at) {
+			t.Errorf("server 1 = %+v, want role %d given at %v", s, given, at)
+		}
+		for i, u := range unfinished {
+			if servers[i].Unfinished != u {
+				t.Errorf("server %d unfinished: %v, want %v", i+1, servers[i].Unfinished, u)
+			}
+		}
+	}
+	want(120, false, false, false)
+
+	must(c.MarkLevelRoleMemberUnfinished(ctx, amy, 1, at.Add(time.Hour)))
+	must(c.MarkLevelRoleMemberUnfinished(ctx, amy, 2, at))
+	want(120, true, true, false)
+	for _, s := range levelRoleState(t, c, 501).Servers {
+		if s.Unfinished {
+			t.Errorf("another user in server %d is marked too", s.GuildID)
+		}
+	}
+
+	must(c.UpsertLevelRoleMember(ctx, amy, 1, 120, at))
+	must(c.DeleteLevelRoleMember(ctx, amy, 2))
+	want(120, false, false, false)
+}
+
 // A check still running when a server turns level roles off stores nothing
 // about its members any more.
-func TestUpsertLevelRoleMemberServerOff(t *testing.T) {
+func TestLevelRoleMemberServerOff(t *testing.T) {
 	c := newTestClient(t)
 	amy := newUser(t, c, 500)
 	if err := c.UpsertLevelRoleMember(t.Context(), amy, 1, 0, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.MarkLevelRoleMemberUnfinished(t.Context(), amy, 1, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, c, "level_role_members"); n != 0 {

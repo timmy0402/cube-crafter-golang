@@ -33,10 +33,12 @@ func newSyncTest(on int, ao12 float64, memberOf ...int64) *syncTest {
 		repo: &fakeLevelRoleRepo{
 			guilds: make(map[int64]map[level.Level]int64),
 			ao12:   make(map[int64]*time.Duration),
-			marks:  make(map[levelRoleKey]levelRoleMark),
+			marks:  make(map[levelRoleKey]levelRoleMark), unfinished: make(map[levelRoleKey]bool),
 		},
 		discord: &fakeMemberRoles{
-			members: make(map[levelRoleKey][]int64), deleted: make(map[int64]bool), errs: make(map[int64]error),
+			members: make(map[levelRoleKey][]int64), pending: make(map[levelRoleKey]bool),
+			deleted: make(map[int64]bool), tooHigh: make(map[int64]bool),
+			noManage: make(map[int64]bool), refuses: make(map[int64]bool), errs: make(map[int64]error),
 		},
 	}
 	for g := range int64(on) {
@@ -50,7 +52,7 @@ func newSyncTest(on int, ao12 float64, memberOf ...int64) *syncTest {
 		st.join(cuberID, g)
 	}
 	st.setAo12(cuberID, ao12)
-	st.SyncLevelRoles = NewSyncLevelRoles(st.repo, st.discord, ClockFunc(time.Now))
+	st.SyncLevelRoles = NewSyncLevelRoles(st.repo, st.discord, st.discord, ClockFunc(time.Now))
 	return st
 }
 
@@ -158,6 +160,9 @@ func TestSyncLevelRolesHere(t *testing.T) {
 			if stored != (len(tt.want) == 1) || stored && mark.roleID != tt.want[0] {
 				t.Errorf("stored %v (%v), want what the cuber has now, %v", mark.roleID, stored, tt.want)
 			}
+			if st.repo.unfinished[levelRoleKey{cuberID, 1}] {
+				t.Error("still marked as unfinished")
+			}
 			// Whatever happened, a second check has nothing left to do.
 			st.run(t, 1)
 		})
@@ -263,36 +268,206 @@ func TestSyncLevelRolesOneFails(t *testing.T) {
 }
 
 // A server that refuses the bot is left alone for an hour, for everyone, or
-// until level roles are set up there again.
+// until level roles are set up there again. A refused change is only blamed on
+// the server once the bot has seen that the role isn't the reason.
 func TestSyncLevelRolesRefused(t *testing.T) {
-	for _, refusal := range []error{ErrMissingPermission, ErrUnknownGuild} {
-		synctest.Test(t, func(t *testing.T) {
-			const other = 501
-			st := newSyncTest(2, 19.5, 1, 2)
-			st.join(other, 1)
-			st.setAo12(other, 9.5)
-			st.discord.errs[1] = refusal
-			if res := st.run(t, 1, "add 1 120", "get 2", "add 2 220"); len(res.Failed) != 1 || !errors.Is(res.Failed[0], refusal) {
-				t.Fatalf("failed = %v, want %v", res.Failed, refusal)
-			}
-			st.run(t, 1)
-			if _, err := st.Execute(t.Context(), SyncLevelRolesInput{DiscordID: other, GuildID: 1}); err != nil {
-				t.Fatal(err)
-			}
-			if calls := st.discord.take(); !slices.Equal(calls, []string{"get 2"}) {
-				t.Errorf("another user's calls = %q, want none for server 1", calls)
-			}
+	asked := []string{"add 1 120", "roles 1", "own 1"}
+	tests := []struct {
+		name    string
+		refuse  func(d *fakeMemberRoles)
+		allow   func(d *fakeMemberRoles)
+		refusal error
+		calls   []string // for server 1
+	}{
+		{"the bot was removed", func(d *fakeMemberRoles) { d.errs[1] = ErrUnknownGuild }, func(d *fakeMemberRoles) { clear(d.errs) },
+			ErrUnknownGuild, []string{"add 1 120"}},
+		{"no access", func(d *fakeMemberRoles) { d.errs[1] = ErrMissingPermission }, func(d *fakeMemberRoles) { clear(d.errs) },
+			ErrMissingPermission, asked},
+		{"no Manage Roles", func(d *fakeMemberRoles) { d.noManage[1] = true }, func(d *fakeMemberRoles) { clear(d.noManage) },
+			ErrMissingPermission, asked},
+		{"no Manage Roles, and the role is too high", func(d *fakeMemberRoles) { d.noManage[1], d.tooHigh[120] = true, true },
+			func(d *fakeMemberRoles) { clear(d.noManage); clear(d.tooHigh) }, ErrMissingPermission, asked},
+		{"another reason", func(d *fakeMemberRoles) { d.refuses[1] = true }, func(d *fakeMemberRoles) { clear(d.refuses) },
+			ErrMissingPermission, asked},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const other = 501
+				st := newSyncTest(2, 19.5, 1, 2)
+				st.join(other, 1)
+				st.setAo12(other, 9.5)
+				tt.refuse(st.discord)
+				if res := st.run(t, 1, append(slices.Clone(tt.calls), "get 2", "add 2 220")...); len(res.Failed) != 1 || !errors.Is(res.Failed[0], tt.refusal) {
+					t.Fatalf("failed = %v, want %v", res.Failed, tt.refusal)
+				}
+				st.run(t, 1)
+				if _, err := st.Execute(t.Context(), SyncLevelRolesInput{DiscordID: other, GuildID: 1}); err != nil {
+					t.Fatal(err)
+				}
+				if calls := st.discord.take(); !slices.Equal(calls, []string{"get 2"}) {
+					t.Errorf("another user's calls = %q, want none for server 1", calls)
+				}
 
-			time.Sleep(time.Hour)
-			st.run(t, 1, "add 1 120") // refused again
-			st.run(t, 1)
-			delete(st.discord.errs, 1)
-			st.run(t, 1)
-			st.Resume(1)
-			st.run(t, 1, "add 1 120")
-			st.wantRoles(t, 1, 120)
+				time.Sleep(time.Hour)
+				st.run(t, 1, tt.calls...) // refused again
+				st.run(t, 1)
+				tt.allow(st.discord)
+				st.run(t, 1)
+				st.Resume(1)
+				st.run(t, 1, "add 1 120")
+				st.wantRoles(t, 1, 120)
+			})
 		})
 	}
+}
+
+// A role that an admin moved above the bot's is left alone for an hour, and
+// only it: members at other levels still get theirs.
+func TestSyncLevelRolesTooHighToGive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const other = 501
+		st := newSyncTest(1, 4.5)
+		st.join(cuberID, 1, 120)
+		st.repo.marks[levelRoleKey{cuberID, 1}] = levelRoleMark{120, time.Now()}
+		st.join(other, 1)
+		st.setAo12(other, 19.5)
+		st.discord.tooHigh[105] = true
+
+		refused := []string{"add 1 105", "roles 1", "own 1"}
+		res := st.run(t, 1, refused...)
+		if len(res.Failed) != 1 || errors.Is(res.Failed[0], ErrMissingPermission) || !strings.Contains(res.Failed[0].Error(), "server 1: role 105 isn't below the bot's highest") {
+			t.Fatalf("failed = %v, want role 105 named and the server not blamed", res.Failed)
+		}
+		st.wantRoles(t, 1, 120) // keeps the old role meanwhile
+		st.run(t, 1)
+		st.run(t, 0)
+		if _, err := st.Execute(t.Context(), SyncLevelRolesInput{DiscordID: other, GuildID: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if calls := st.discord.take(); !slices.Equal(calls, []string{"add 1 120"}) {
+			t.Errorf("another user's calls = %q, want their own role given", calls)
+		}
+
+		// A level whose role the bot may give isn't held up by the other.
+		st.setAo12(cuberID, 14.9)
+		st.run(t, 1, "add 1 115", "remove 1 120")
+		st.setAo12(cuberID, 4.5)
+		st.run(t, 1)
+
+		time.Sleep(time.Hour)
+		st.run(t, 1, refused...)
+		clear(st.discord.tooHigh)
+		st.run(t, 1)
+		st.Resume(1)
+		st.run(t, 1, "add 1 105", "remove 1 115")
+		st.wantRoles(t, 1, 105)
+	})
+}
+
+// An old role that the bot can't take away doesn't hold up the new one. It
+// goes once the bot may take it.
+func TestSyncLevelRolesTooHighToTake(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newSyncTest(1, 14.9)
+		st.join(cuberID, 1, 120)
+		st.repo.marks[levelRoleKey{cuberID, 1}] = levelRoleMark{120, time.Now()}
+		st.discord.tooHigh[120] = true
+
+		if res := st.run(t, 0, "get 1", "add 1 115", "remove 1 120", "roles 1", "own 1"); len(res.Failed) != 1 {
+			t.Fatalf("failed = %v, want the refusal", res.Failed)
+		}
+		if res := st.run(t, 0, "get 1"); res.Waiting != 1 || res.Updated != 0 || len(res.Failed) != 0 {
+			t.Errorf("while the role is left alone: %+v, want the server waiting", res)
+		}
+		st.setAo12(cuberID, 11.5)
+		st.run(t, 0, "get 1", "add 1 112", "remove 1 115")
+		st.wantRoles(t, 1, 120, 112)
+
+		clear(st.discord.tooHigh)
+		time.Sleep(time.Hour)
+		if res := st.run(t, 0, "get 1", "remove 1 120"); res.Updated != 1 {
+			t.Errorf("an hour later: %+v, want the server updated", res)
+		}
+		st.wantRoles(t, 1, 112)
+		st.run(t, 0)
+	})
+}
+
+// A change that fails halfway is taken up again even if the level is back to
+// what it was by then, when what is stored looks right.
+func TestSyncLevelRolesFailsHalfway(t *testing.T) {
+	outage := errors.New("discord: 503")
+	k := levelRoleKey{cuberID, 1}
+
+	t.Run("the old role isn't taken away", func(t *testing.T) {
+		st := newSyncTest(1, 14.9)
+		st.join(cuberID, 1, 120)
+		st.repo.marks[k] = levelRoleMark{120, time.Now()}
+		st.discord.onCall = func(call string) {
+			if call == "add 1 115" { // so what comes after it fails
+				st.discord.mu.Lock()
+				defer st.discord.mu.Unlock()
+				st.discord.errs[1] = outage
+			}
+		}
+		if res := st.run(t, 0, "get 1", "add 1 115", "remove 1 120"); len(res.Failed) != 1 || !errors.Is(res.Failed[0], outage) {
+			t.Fatalf("failed = %v, want %v", res.Failed, outage)
+		}
+		st.wantRoles(t, 1, 120, 115)
+
+		clear(st.discord.errs)
+		st.setAo12(cuberID, 19.5) // the solve is deleted
+		st.run(t, 0, "get 1", "remove 1 115")
+		st.wantRoles(t, 1, 120)
+		st.run(t, 0)
+	})
+
+	t.Run("a first role isn't stored", func(t *testing.T) {
+		st := newSyncTest(1, 19.5, 1)
+		st.repo.memberErr = errors.New("postgres: connection reset")
+		if res := st.run(t, 0, "get 1", "add 1 120"); len(res.Failed) != 1 {
+			t.Fatalf("failed = %v, want the store's error", res.Failed)
+		}
+		st.repo.memberErr = nil
+		st.setAo12(cuberID, 0)
+		st.run(t, 0, "get 1", "remove 1 120")
+		st.wantRoles(t, 1)
+		if _, stored := st.repo.marks[k]; stored {
+			t.Error("something is stored about a member without a level role")
+		}
+		st.run(t, 0)
+	})
+
+	t.Run("nothing changes unless the mark is stored", func(t *testing.T) {
+		st := newSyncTest(1, 19.5, 1)
+		st.repo.beginErr = errors.New("postgres: connection reset")
+		if res := st.run(t, 0, "get 1"); len(res.Failed) != 1 {
+			t.Fatalf("failed = %v, want the mark's error", res.Failed)
+		}
+		st.wantRoles(t, 1)
+	})
+}
+
+// A member who hasn't accepted a server's rules yet gets no role, since one
+// may let them in without. They get it at their first check afterwards.
+func TestSyncLevelRolesPending(t *testing.T) {
+	st := newSyncTest(1, 19.5, 1)
+	k := levelRoleKey{cuberID, 1}
+	st.discord.pending[k] = true
+	for range 2 { // nothing is stored, so each check asks again
+		if res := st.run(t, 0, "get 1"); res.Waiting != 1 || res.Updated != 0 || len(res.Failed) != 0 {
+			t.Errorf("result = %+v, want the server waiting", res)
+		}
+	}
+	st.wantRoles(t, 1)
+	if _, stored := st.repo.marks[k]; stored {
+		t.Error("something is stored about a pending member")
+	}
+
+	delete(st.discord.pending, k)
+	st.run(t, 0, "get 1", "add 1 120")
+	st.wantRoles(t, 1, 120)
 }
 
 // A rate limit ends the check. What it didn't do waits for the next one.

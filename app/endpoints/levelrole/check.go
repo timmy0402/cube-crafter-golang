@@ -60,7 +60,7 @@ func (c *Check) run(ctx context.Context, in *discord.Interaction) {
 		log.Warn("level roles: check stopped early, the next one does the rest", "err", res.Halted, "left", res.Left)
 	}
 	if res.Calls > 0 {
-		log.Info("level roles: checked", "updated", res.Updated, "failed", len(res.Failed), "left", res.Left,
+		log.Info("level roles: checked", "updated", res.Updated, "waiting", res.Waiting, "failed", len(res.Failed), "left", res.Left,
 			"calls", res.Calls, "took", time.Since(start).Round(time.Millisecond))
 	}
 }

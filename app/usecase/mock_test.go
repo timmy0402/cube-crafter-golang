@@ -3,6 +3,7 @@ package usecase
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -469,14 +470,19 @@ type levelRoleMark struct {
 
 // fakeLevelRoleRepo is a LevelRoleRepo holding each server's roles in a map.
 // A user's user_id is their Discord ID. upsertErr, when set, is what
-// UpsertLevelRole returns, and stateErr what GetLevelRoleState returns.
+// UpsertLevelRole returns, stateErr what GetLevelRoleState returns, memberErr
+// what UpsertLevelRoleMember returns, and beginErr what
+// MarkLevelRoleMemberUnfinished returns.
 type fakeLevelRoleRepo struct {
-	mu        sync.Mutex
-	guilds    map[int64]map[level.Level]int64
-	ao12      map[int64]*time.Duration // by user
-	marks     map[levelRoleKey]levelRoleMark
-	upsertErr error
-	stateErr  error
+	mu         sync.Mutex
+	guilds     map[int64]map[level.Level]int64
+	ao12       map[int64]*time.Duration // by user
+	marks      map[levelRoleKey]levelRoleMark
+	unfinished map[levelRoleKey]bool
+	upsertErr  error
+	stateErr   error
+	memberErr  error
+	beginErr   error
 }
 
 func (f *fakeLevelRoleRepo) GetLevelRoleState(_ context.Context, discordID int64) (LevelRoleState, error) {
@@ -490,8 +496,11 @@ func (f *fakeLevelRoleRepo) GetLevelRoleState(_ context.Context, discordID int64
 		if len(f.guilds[g]) == 0 {
 			continue
 		}
-		m := f.marks[levelRoleKey{discordID, g}]
-		state.Servers = append(state.Servers, LevelRoleServer{GuildID: g, Roles: maps.Clone(f.guilds[g]), Given: m.roleID, Checked: m.at})
+		k := levelRoleKey{discordID, g}
+		m := f.marks[k]
+		state.Servers = append(state.Servers, LevelRoleServer{
+			GuildID: g, Roles: maps.Clone(f.guilds[g]), Given: m.roleID, Checked: m.at, Unfinished: f.unfinished[k],
+		})
 	}
 	return state, nil
 }
@@ -499,17 +508,35 @@ func (f *fakeLevelRoleRepo) GetLevelRoleState(_ context.Context, discordID int64
 func (f *fakeLevelRoleRepo) UpsertLevelRoleMember(ctx context.Context, userID, guildID, roleID int64, at time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := cmp.Or(ctx.Err(), f.memberErr); err != nil {
 		return err
 	}
-	f.marks[levelRoleKey{userID, guildID}] = levelRoleMark{roleID, at}
+	k := levelRoleKey{userID, guildID}
+	f.marks[k] = levelRoleMark{roleID, at}
+	delete(f.unfinished, k)
+	return nil
+}
+
+func (f *fakeLevelRoleRepo) MarkLevelRoleMemberUnfinished(_ context.Context, userID, guildID int64, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.beginErr != nil {
+		return f.beginErr
+	}
+	k := levelRoleKey{userID, guildID}
+	if _, stored := f.marks[k]; !stored {
+		f.marks[k] = levelRoleMark{at: at}
+	}
+	f.unfinished[k] = true
 	return nil
 }
 
 func (f *fakeLevelRoleRepo) DeleteLevelRoleMember(_ context.Context, userID, guildID int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	delete(f.marks, levelRoleKey{userID, guildID})
+	k := levelRoleKey{userID, guildID}
+	delete(f.marks, k)
+	delete(f.unfinished, k)
 	return nil
 }
 
@@ -596,21 +623,25 @@ func (f *fakeLevelRoleManager) DeleteRole(_ context.Context, _, roleID int64) er
 	return nil
 }
 
-// fakeMemberRoles is a MemberRoleManager for any number of servers. Every
-// call is recorded, such as "get 2" or "add 2 220" for server 2, then takes
-// delay, or all the time its context has in the server hangs, and fails with
-// that server's error, if it has one.
+// fakeMemberRoles is a MemberRoleManager and a GuildRoleSource for any number
+// of servers. Every call is recorded, such as "get 2" or "add 2 220" for server
+// 2, then takes delay, or all the time its context has in the server hangs, and
+// fails with that server's error, if it has one.
 type fakeMemberRoles struct {
-	mu      sync.Mutex
-	members map[levelRoleKey][]int64 // the roles of each member
-	deleted map[int64]bool           // roles an admin deleted
-	errs    map[int64]error          // by server
-	hangs   int64
-	delay   time.Duration
-	onCall  func(call string)
-	calls   []string
-	busy    int
-	overlap bool // two calls ran at once
+	mu       sync.Mutex
+	members  map[levelRoleKey][]int64 // the roles of each member
+	pending  map[levelRoleKey]bool    // members who haven't accepted the rules
+	deleted  map[int64]bool           // roles an admin deleted
+	tooHigh  map[int64]bool           // roles that aren't below the bot's
+	noManage map[int64]bool           // servers where the bot lacks Manage Roles
+	refuses  map[int64]bool           // servers that refuse changes for another reason
+	errs     map[int64]error          // by server
+	hangs    int64
+	delay    time.Duration
+	onCall   func(call string)
+	calls    []string
+	busy     int
+	overlap  bool // two calls ran at once
 }
 
 // call records a call about a server and returns its error.
@@ -644,17 +675,35 @@ func (f *fakeMemberRoles) call(ctx context.Context, guildID int64, format string
 	return err
 }
 
-func (f *fakeMemberRoles) MemberRoles(ctx context.Context, guildID, discordID int64) ([]int64, error) {
+func (f *fakeMemberRoles) GuildMember(ctx context.Context, guildID, discordID int64) (GuildMember, error) {
 	if err := f.call(ctx, guildID, "get %d", guildID); err != nil {
-		return nil, err
+		return GuildMember{}, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	roles, ok := f.members[levelRoleKey{discordID, guildID}]
+	k := levelRoleKey{discordID, guildID}
+	roles, ok := f.members[k]
 	if !ok {
-		return nil, ErrUnknownMember
+		return GuildMember{}, ErrUnknownMember
 	}
-	return slices.Clone(roles), nil
+	return GuildMember{RoleIDs: slices.Clone(roles), Pending: f.pending[k]}, nil
+}
+
+// GuildRoles makes two calls, as the real one does: the server's roles and the
+// bot's own.
+func (f *fakeMemberRoles) GuildRoles(ctx context.Context, guildID int64) (GuildRoles, error) {
+	if err := errors.Join(f.call(ctx, guildID, "roles %d", guildID), f.call(ctx, guildID, "own %d", guildID)); err != nil {
+		return GuildRoles{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	below := make(map[int64]bool)
+	for _, l := range level.All() {
+		if id := roleOf(guildID, l); !f.deleted[id] {
+			below[id] = !f.tooHigh[id]
+		}
+	}
+	return GuildRoles{CanManage: !f.noManage[guildID], Below: below}, nil
 }
 
 func (f *fakeMemberRoles) AddMemberRole(ctx context.Context, guildID, discordID, roleID int64) error {
@@ -683,6 +732,8 @@ func (f *fakeMemberRoles) change(guildID, discordID, roleID int64, do func([]int
 		return ErrUnknownMember
 	case f.deleted[roleID]:
 		return ErrUnknownRole
+	case f.tooHigh[roleID], f.noManage[guildID], f.refuses[guildID]:
+		return ErrMissingPermission
 	}
 	f.members[k] = do(slices.Clone(roles))
 	return nil

@@ -227,28 +227,29 @@ func (s *Service) GuildName(ctx context.Context, guildID int64) (string, error) 
 	return g.Name, nil
 }
 
-// MemberRoles returns the IDs of a member's roles, @everyone left out. Unlike
-// the member list, GET /guilds/{guild}/members/{user} needs no intent.
-func (s *Service) MemberRoles(ctx context.Context, guildID, userID int64) ([]int64, error) {
+// GuildMember returns a member of a guild. Unlike the member list,
+// GET /guilds/{guild}/members/{user} needs no intent.
+func (s *Service) GuildMember(ctx context.Context, guildID, userID int64) (usecase.GuildMember, error) {
 	resp, err := s.client.GetGuildMember(ctx, guildID, userID)
 	if err != nil {
-		return nil, requestError(routeGuildMember, err)
+		return usecase.GuildMember{}, requestError(routeGuildMember, err)
 	}
 	defer resp.Body.Close()
 	if err := checkStatus(resp, routeGuildMember); err != nil {
-		return nil, err
+		return usecase.GuildMember{}, err
 	}
 	var m struct {
-		Roles []string `json:"roles"`
+		Roles   []string `json:"roles"`
+		Pending bool     `json:"pending"` // absent means false
 	}
 	if err := json.UnmarshalRead(resp.Body, &m, decodeOpts); err != nil {
-		return nil, fmt.Errorf("discord: decode %s: %w", routeGuildMember, err)
+		return usecase.GuildMember{}, fmt.Errorf("discord: decode %s: %w", routeGuildMember, err)
 	}
 	ids, err := roleIDs(m.Roles)
 	if err != nil {
-		return nil, fmt.Errorf("discord: decode %s: %w", routeGuildMember, err)
+		return usecase.GuildMember{}, fmt.Errorf("discord: decode %s: %w", routeGuildMember, err)
 	}
-	return ids, nil
+	return usecase.GuildMember{RoleIDs: ids, Pending: m.Pending}, nil
 }
 
 // AddMemberRole gives a member a role.

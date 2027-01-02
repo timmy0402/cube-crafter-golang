@@ -80,6 +80,10 @@ type LevelRoleRepo interface {
 	// UpsertLevelRoleMember stores the level role a user was given in a
 	// server, or, with roleID 0, that they weren't in it at that time.
 	UpsertLevelRoleMember(ctx context.Context, userID, guildID, roleID int64, at time.Time) error
+	// MarkLevelRoleMemberUnfinished stores that the user's roles in a server
+	// are about to change. UpsertLevelRoleMember and DeleteLevelRoleMember end
+	// that.
+	MarkLevelRoleMemberUnfinished(ctx context.Context, userID, guildID int64, at time.Time) error
 	DeleteLevelRoleMember(ctx context.Context, userID, guildID int64) error
 	// DeleteLevelRoleMembers forgets every user of a server.
 	DeleteLevelRoleMembers(ctx context.Context, guildID int64) error
@@ -103,6 +107,9 @@ type LevelRoleServer struct {
 	// Checked is when that was, or when they weren't in the server if Given is
 	// 0. It is zero for a user never checked there.
 	Checked time.Time
+	// Unfinished means that a change of their roles was begun there and its
+	// outcome never stored, so they may have other level roles than Given.
+	Unfinished bool
 }
 
 // Store is every repository. A transaction hands its callback one.
@@ -237,11 +244,16 @@ type GuildRoles struct {
 	Below map[int64]bool
 }
 
+// GuildRoleSource gives a server's roles.
+type GuildRoleSource interface {
+	GuildRoles(ctx context.Context, guildID int64) (GuildRoles, error)
+}
+
 // LevelRoleManager changes a server's roles. Its errors wrap
 // ErrMissingPermission, ErrUnknownRole or ErrTooManyRoles when Discord gives
 // that as the reason.
 type LevelRoleManager interface {
-	GuildRoles(ctx context.Context, guildID int64) (GuildRoles, error)
+	GuildRoleSource
 	// CreateLevelRole creates the role for l, which grants no permissions, and
 	// returns its ID.
 	CreateLevelRole(ctx context.Context, guildID int64, l level.Level) (roleID int64, err error)
@@ -249,13 +261,21 @@ type LevelRoleManager interface {
 	DeleteRole(ctx context.Context, guildID, roleID int64) error
 }
 
-// MemberRoleManager reads and changes the roles of one member of a server. Its
+// GuildMember is a member of a server.
+type GuildMember struct {
+	RoleIDs []int64 // without @everyone
+	// Pending means that they haven't accepted the server's rules yet, in a
+	// server that asks for it (Membership Screening).
+	Pending bool
+}
+
+// MemberRoleManager reads one member of a server and changes their roles. Its
 // errors wrap ErrUnknownMember for a user who isn't in the server,
 // ErrUnknownGuild for a server the bot isn't in, ErrRateLimited, and
 // ErrMissingPermission or ErrUnknownRole, when Discord gives that as the
 // reason.
 type MemberRoleManager interface {
-	MemberRoles(ctx context.Context, guildID, discordID int64) (roleIDs []int64, err error)
+	GuildMember(ctx context.Context, guildID, discordID int64) (GuildMember, error)
 	AddMemberRole(ctx context.Context, guildID, discordID, roleID int64) error
 	RemoveMemberRole(ctx context.Context, guildID, discordID, roleID int64) error
 }

@@ -33,11 +33,11 @@ type fakeService struct {
 
 func (f *fakeService) GuildRoles(context.Context, int64) ([]discord.Role, error) { return f.roles, nil }
 
-func (f *fakeService) MemberRoles(_ context.Context, _, userID int64) ([]int64, error) {
+func (f *fakeService) GuildMember(_ context.Context, _, userID int64) (usecase.GuildMember, error) {
 	if userID != botID {
-		return nil, fmt.Errorf("asked for user %d, want the bot", userID)
+		return usecase.GuildMember{}, fmt.Errorf("asked for user %d, want the bot", userID)
 	}
-	return f.own, f.err
+	return usecase.GuildMember{RoleIDs: f.own}, f.err
 }
 
 func (f *fakeService) CreateRole(_ context.Context, _ int64, name string) (int64, error) {
@@ -137,11 +137,11 @@ func TestCheckLogs(t *testing.T) {
 		want []string // the start of each line
 	}{
 		{"nothing to do", fakeSync{}, nil},
-		{"updated", fakeSync{res: usecase.SyncLevelRolesResult{Updated: 2, Calls: 5}},
-			[]string{`level=INFO msg="level roles: checked" user=500 updated=2 failed=0 left=0 calls=5`}},
+		{"updated", fakeSync{res: usecase.SyncLevelRolesResult{Updated: 2, Waiting: 1, Calls: 5}},
+			[]string{`level=INFO msg="level roles: checked" user=500 updated=2 waiting=1 failed=0 left=0 calls=5`}},
 		{"one server failed", fakeSync{res: usecase.SyncLevelRolesResult{Failed: []error{errors.New("server 2: discord: 403")}, Calls: 1}}, []string{
 			`level=WARN msg="level roles: server failed, the next check tries it again" user=500 err="server 2: discord: 403"`,
-			`level=INFO msg="level roles: checked" user=500 updated=0 failed=1 left=0 calls=1`}},
+			`level=INFO msg="level roles: checked" user=500 updated=0 waiting=0 failed=1 left=0 calls=1`}},
 		{"halted", fakeSync{res: usecase.SyncLevelRolesResult{Halted: usecase.ErrRateLimited, Left: 3}},
 			[]string{`level=WARN msg="level roles: check stopped early, the next one does the rest" user=500 err=`}},
 		{"shutdown", fakeSync{res: usecase.SyncLevelRolesResult{Halted: usecase.ErrLevelRolesStopped, Left: 3}},

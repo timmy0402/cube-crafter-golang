@@ -126,7 +126,7 @@ func run(logger *slog.Logger) error {
 	var gw *gateway.Manager
 	roleManager := levelrole.Manager{Service: discordService, BotID: func() int64 { return gw.UserID() }}
 	var roleSetup sync.Mutex
-	syncRoles := usecase.NewSyncLevelRoles(db, discordService, usecase.ClockFunc(time.Now))
+	syncRoles := usecase.NewSyncLevelRoles(db, discordService, roleManager, usecase.ClockFunc(time.Now))
 	context.AfterFunc(ctx, syncRoles.Stop)
 	levelRoles := levelrole.NewCheck(syncRoles, logger)
 	commands := command.All(command.Deps{
